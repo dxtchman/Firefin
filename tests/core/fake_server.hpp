@@ -21,6 +21,7 @@
 
 #include "firefin/http.hpp"
 #include "firefin/json.hpp"
+#include "firefin/livetv.hpp"
 #include "firefin/stream.hpp"
 
 namespace fftest {
@@ -596,19 +597,8 @@ struct FakeJellyfin : firefin::HttpTransport {
         }
         return out;
     }
-    static std::string isoOf(int64_t ms) {
-        const std::time_t t = static_cast<std::time_t>(ms / 1000);
-        std::tm tm{};
-        gmtime_r(&t, &tm);
-        char buf[48];
-        std::snprintf(buf, sizeof buf, "%04d-%02d-%02dT%02d:%02d:%02d.0000000Z", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec);
-        return buf;
-    }
-    static int64_t isoMs(const std::string& iso) {
-        std::tm tm{};
-        if (iso.size() < 19 || !strptime(iso.c_str(), "%Y-%m-%dT%H:%M:%S", &tm)) return 0;
-        return static_cast<int64_t>(timegm(&tm)) * 1000;
-    }
+    static std::string isoOf(int64_t ms) { return firefin::msToIso(ms); }
+    static int64_t isoMs(const std::string& iso) { return firefin::isoToMs(iso); }
     // The programme on a channel in one hour (hours since 1970): "Show 0" to "Show 3" in turn.
     firefin::Json liveProgram(const std::string& channel, int64_t hour) const {
         firefin::Json j{{"Id", "prog-" + channel + "-" + std::to_string(hour)},
