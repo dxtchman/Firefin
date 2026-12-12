@@ -61,7 +61,9 @@ Continue watching and Next up come from On Deck.
 
 Tab ids: `movies_tv`, `music`, `books`, `games`, `photos`, `drive`, `profile`.
 
-Which tab a Jellyfin library goes to: movies, shows, collections, music videos and live TV go to Movies/TV;
+Which tab a Jellyfin library goes to: movies, shows, collections, music videos and live TV go to Movies/TV (the
+Live TV library, `collectionType` `livetv`, is not browsed like the others: screens show it as the Live TV
+section, see Live TV);
 music to Music; books to Books; photos and home videos to Photos; mixed libraries whose names contain "game",
 "rom" or "emulat" to Games (Moonfin's rule), other mixed libraries to Movies/TV. Playlists aren't a library of
 their own.
@@ -336,6 +338,7 @@ server how it's going, skips intros and finds the next episode. The app gives it
 | `video.setFit` | `fit`: `fit` (all of the picture), `fill` (the screen, cropped), `stretch` | The state |
 | `video.skipSegment` | none | The state. To the end of the intro, recap or credits playing now; `not_found` if none is |
 | `video.playNext` | none | The state. The next episode from its start, keeping the audio and subtitle languages chosen; `not_found` if there's none |
+| `video.channel` | `offset` (1 = channel up, -1 = down; default 1) | The state, now on the next channel in number order, wrapping round. `invalid_argument` when no channel is playing |
 | `video.stop` | none | The state. Stops and tells the server |
 | `video.settings.get` | none | The playback settings (below) |
 | `video.settings.set` | any of the playback settings | The playback settings. Only what's given changes |
@@ -350,7 +353,10 @@ skipped: `type` (`Intro`, `Outro`, `Recap`, `Preview`, `Commercial`), `startMs`,
 (the next episode, a light `MediaItem`, or `null`; found shortly after an episode starts), `width`, `height`,
 `fit`, `subtitleDelayMs`, `autoplayNext` and `skipIntro` (from the settings, for the screen), `error` (why it
 couldn't play, else ""), and `info` (`aid`, `sid`: the player's own track numbers; `hwdec`: the hardware decoder in
-use, "" for none; `videoCodec`), for a playback-info overlay.
+use, "" for none; `videoCodec`), for a playback-info overlay. Live TV adds `live` (true while a channel plays) and
+`program` (what's on the channel now, as in `livetv.channels`, kept up to date; `null` until known). While `live`:
+`durationMs` is 0, `video.seek` does nothing, there are no `segments`, and the screen shows "LIVE" with the channel
+(`item`, type `channel`, `name`, `images.primary` the logo, `index` unset) and the programme instead of a seek bar.
 
 The playback settings (setting `video.settings`): `maxBitrate` (bits per second, 0 = no limit), `audioLanguage`
 ("eng"; "" = the file's default), `subtitleMode` (`default`: the server's choice; `always`; `forced`: signs and
@@ -360,7 +366,30 @@ foreign lines only; `off`), `subtitleLanguage` (for `always`; "" = the audio's l
 
 Reports to the server: started (where it started), every 10 seconds, paused, resumed, seeked, and stopped (the
 whole length when it played to the end, so it counts as watched). A converted stream is asked for again to seek
-or to change audio, and the old conversion is stopped.
+or to change audio, and the old conversion is stopped. A channel reports position 0 and that it can't seek, and
+its tuner stream is closed on the server when playback stops or changes channel.
+
+## Live TV
+
+Jellyfin and Emby: the channels of the server's Live TV (a tuner and a guide; an ErsatzTV M3U tuner and XMLTV
+guide set up in Jellyfin show up here like any other) with what's on, and the guide. Everything goes through the
+server; the app never talks to a tuner. Plex and other servers answer `unsupported` ("not available"), and
+`livetv.info` says `enabled: false` for them. To watch a channel, call `video.open` with the channel's `id` as
+`itemId`: the core asks the server for a live stream, there is no resume or seek bar, and the state has `live`.
+
+Times are milliseconds since 1970 (UTC). A programme (`LiveProgram`): `id`, `channelId`, `name`, `startMs`,
+`endMs`, and when the server has them `episodeTitle`, `overview`, `image` (URL), `genres`, `year`, `season`,
+`episode`, and the flags `isMovie`, `isSeries`, `isNews`, `isSports`, `isKids`, `isLive`, `isPremiere`,
+`isRepeat` (only present when true).
+
+| Command | Params | Result |
+|---|---|---|
+| `livetv.info` | `accountId` (optional: one account) | `accounts`: `accountId`, `serverName`, `enabled` (the server has Live TV set up for this user). Never fails for a server that can't be reached: that one is `enabled: false` |
+| `livetv.channels` | `accountId` | `accountId`, `nowMs`, `channels` in channel-number order (4 before 10; no number last): `id`, `name`, `number` (text, "4.2" possible), `logo` (URL, "" when none), `now` (a programme or `null`), `progress` (0 to 1 into `now`, as of `nowMs`), `next` (the programme that follows, or `null`; read from the next 6 hours of the guide, so the list still works when the guide call fails) |
+| `livetv.guide` | `accountId`, `start` (ms since 1970 or ISO text; default 30 minutes ago), `hours` (1 to 24, default 4), `channelIds` (optional: only these) | `accountId`, `startMs`, `endMs`, `nowMs`, `channels`: as in `livetv.channels` plus `programs`, every programme on at any time in the window, by start (the first may start before `startMs`). Draw the now line at `nowMs`; channels without programmes have an empty list |
+
+Errors: `unsupported` for servers without Live TV, `not_found` when the server has none set up, the usual network
+and auth errors otherwise.
 
 ## Connect: other devices
 

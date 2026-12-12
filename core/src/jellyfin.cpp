@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cctype>
 #include <cmath>
+#include <cstdlib>
 #include <functional>
 
 #include "firefin/connector.hpp"
@@ -159,6 +160,7 @@ ItemType typeFromJellyfin(const std::string& t) {
     if (t == "Playlist") return ItemType::Playlist;
     if (t == "MusicVideo") return ItemType::MusicVideo;
     if (t == "Video" || t == "Trailer") return ItemType::Video;
+    if (t == "TvChannel" || t == "LiveTvChannel") return ItemType::Channel;
     if (t == "Folder" || t == "CollectionFolder" || t == "UserView" || t == "PhotoAlbum") return ItemType::Folder;
     return ItemType::Unknown;
 }
@@ -178,6 +180,7 @@ const char* jellyfinType(ItemType t) {
     case ItemType::MusicVideo: return "MusicVideo";
     case ItemType::Video: return "Video";
     case ItemType::Folder: return "Folder";
+    case ItemType::Channel: return "TvChannel";
     case ItemType::Unknown: return "";
     }
     return "";
@@ -730,6 +733,110 @@ public:
         check(send(session, "POST", prefsPath(session), j.dump()), "saving your settings on the server");
     }
 
+    // ---------------------------------------------------------------- live TV
+
+    LiveProgram parseProgram(const Session& session, const Json& j) {
+        LiveProgram p;
+        p.id = str(j, "Id");
+        p.channelId = str(j, "ChannelId");
+        p.name = str(j, "Name");
+        p.episodeTitle = str(j, "EpisodeTitle");
+        p.overview = str(j, "Overview");
+        p.start = str(j, "StartDate");
+        p.end = str(j, "EndDate");
+        p.startMs = isoToMs(p.start);
+        p.endMs = isoToMs(p.end);
+        p.genres = strings(arrayAt(j, "Genres"));
+        p.year = static_cast<int>(num(j, "ProductionYear"));
+        p.season = static_cast<int>(num(j, "ParentIndexNumber", -1));
+        p.episode = static_cast<int>(num(j, "IndexNumber", -1));
+        p.isMovie = flag(j, "IsMovie");
+        p.isSeries = flag(j, "IsSeries");
+        p.isNews = flag(j, "IsNews");
+        p.isSports = flag(j, "IsSports");
+        p.isKids = flag(j, "IsKids");
+        p.isLive = flag(j, "IsLive");
+        p.isPremiere = flag(j, "IsPremiere");
+        p.isRepeat = flag(j, "IsRepeat");
+        const Json& tags = objectAt(j, "ImageTags");
+        p.image = imageUrl(session, p.id, "Primary", str(tags, "Primary"), kThumbWidth);
+        if (p.image.empty()) p.image = imageUrl(session, p.id, "Thumb", str(tags, "Thumb"), kThumbWidth);
+        if (p.image.empty()) p.image = imageUrl(session, p.channelId, "Primary", str(j, "ChannelPrimaryImageTag"), kThumbWidth);
+        return p;
+    }
+
+    bool liveTvAvailable(const Session& session) override {
+        HttpResponse r = send(session, "GET", "/LiveTv/Info");
+        if (!r.ok()) return false;
+        try {
+            const Json j = Json::parse(r.body);
+            return flag(j, "IsEnabled") && !arrayAt(j, "Services").empty();
+        } catch (const std::exception&) {
+            return false;
+        }
+    }
+
+    std::vector<LiveChannel> liveChannels(const Session& session) override {
+        Query q;
+        q.add("userId", session.userId)
+            .flag("addCurrentProgram", true)
+            .flag("enableImages", true)
+            .add("imageTypeLimit", 1)
+            .add("enableImageTypes", "Primary")
+            .flag("enableUserData", false)
+            .flag("enableFavoriteSorting", false);
+        Json j = getJson(session, "/LiveTv/Channels" + q.str(), "", "the channel list");
+        std::vector<LiveChannel> out;
+        for (const Json& c : arrayAt(j, "Items")) {
+            LiveChannel ch;
+            ch.id = str(c, "Id");
+            if (ch.id.empty()) continue;
+            ch.name = str(c, "Name");
+            ch.number = str(c, "Number");
+            if (ch.number.empty()) ch.number = str(c, "ChannelNumber");
+            ch.logo = imageUrl(session, ch.id, "Primary", str(objectAt(c, "ImageTags"), "Primary"), kThumbWidth);
+            if (const Json& cur = objectAt(c, "CurrentProgram"); !cur.empty()) {
+                LiveProgram p = parseProgram(session, cur);
+                if (p.channelId.empty()) p.channelId = ch.id;
+                ch.now = std::move(p);
+            }
+            out.push_back(std::move(ch));
+        }
+        // By channel number (4 before 10, 4.1 after 4), numberless ones last.
+        std::stable_sort(out.begin(), out.end(), [](const LiveChannel& a, const LiveChannel& b) {
+            if (a.number.empty() != b.number.empty()) return !a.number.empty();
+            return std::atof(a.number.c_str()) < std::atof(b.number.c_str());
+        });
+        return out;
+    }
+
+    std::vector<LiveProgram> liveGuide(const Session& session, int64_t fromMs, int64_t toMs,
+                                       const std::vector<std::string>& channelIds, int limit) override {
+        Query q;
+        q.add("userId", session.userId)
+            .add("channelIds", join(channelIds, ","))
+            .add("minEndDate", msToIso(fromMs))
+            .add("maxStartDate", msToIso(toMs))
+            .add("sortBy", "StartDate")
+            .add("fields", "Overview,Genres")
+            .flag("enableImages", true)
+            .add("imageTypeLimit", 1)
+            .add("enableImageTypes", "Primary,Thumb")
+            .flag("enableUserData", false)
+            .flag("enableTotalRecordCount", false);
+        if (limit > 0) q.add("limit", limit);
+        Json j = getJson(session, "/LiveTv/Programs" + q.str(), "", "the guide", 30000);
+        std::vector<LiveProgram> out;
+        for (const Json& p : arrayAt(j, "Items")) {
+            LiveProgram prog = parseProgram(session, p);
+            if (prog.id.empty() || prog.startMs == 0 || prog.endMs <= fromMs) continue;
+            out.push_back(std::move(prog));
+        }
+        std::stable_sort(out.begin(), out.end(),
+                         [](const LiveProgram& a, const LiveProgram& b) { return a.startMs < b.startMs; });
+        return out;
+    }
+
     // ---------------------------------------------------------------- playback
 
     PlaybackInfo playbackInfo(const Session& session, const PlaybackRequest& req) override {
@@ -745,6 +852,7 @@ public:
                   {"AutoOpenLiveStream", true},
                   {"DeviceProfile", deviceProfile(maxBitrate)}};
         if (!req.mediaSourceId.empty()) body["MediaSourceId"] = req.mediaSourceId;
+        if (req.live) body["StartTimeTicks"] = 0;
         if (req.audioIndex >= 0) body["AudioStreamIndex"] = req.audioIndex;
         if (req.subtitleIndex >= 0) body["SubtitleStreamIndex"] = req.subtitleIndex;
 
@@ -783,6 +891,27 @@ public:
 
         const std::string transcodingUrl = str(s, "TranscodingUrl");
         const bool direct = flag(s, "SupportsDirectPlay") || flag(s, "SupportsDirectStream");
+        if (req.live) {
+            // A channel: through the server's own stream (its tuner may be on another machine), live with no end.
+            info.live = true;
+            info.liveStreamId = str(s, "LiveStreamId");
+            info.runtimeMs = 0;
+            info.streamStartMs = 0;
+            if (!transcodingUrl.empty()) {
+                info.method = PlayMethod::Transcode;
+                info.url = joinUrl(session.server.url, transcodingUrl);
+            } else {
+                info.method = PlayMethod::DirectStream;
+                Query q;
+                q.flag("static", true)
+                    .add("mediaSourceId", info.mediaSourceId)
+                    .add("liveStreamId", info.liveStreamId)
+                    .add("playSessionId", info.playSessionId)
+                    .add("deviceId", id_.deviceId);
+                info.url = joinUrl(session.server.url, "/Videos/" + urlEncode(req.itemId) + "/stream" + q.str());
+            }
+            return info;
+        }
         if (direct || transcodingUrl.empty()) {
             info.method = PlayMethod::DirectPlay;
             Query q;
@@ -828,10 +957,10 @@ public:
         Json body{{"ItemId", rep.itemId},
                   {"MediaSourceId", rep.mediaSourceId.empty() ? rep.itemId : rep.mediaSourceId},
                   {"PlaySessionId", rep.playSessionId},
-                  {"PositionTicks", msToTicks(rep.positionMs)},
+                  {"PositionTicks", rep.live ? 0 : msToTicks(rep.positionMs)},
                   {"IsPaused", rep.paused},
                   {"IsMuted", false},
-                  {"CanSeek", true},
+                  {"CanSeek", !rep.live},
                   {"PlayMethod", playMethodId(rep.method)}};
         if (rep.audioIndex >= 0) body["AudioStreamIndex"] = rep.audioIndex;
         if (!rep.audioOnly) body["SubtitleStreamIndex"] = rep.subtitleIndex;
@@ -854,8 +983,12 @@ public:
         case PlaybackReport::Event::Seek: body["EventName"] = "TimeUpdate"; break;
         default: break;
         }
+        if (!rep.liveStreamId.empty()) body["LiveStreamId"] = rep.liveStreamId;
         HttpResponse r = send(session, "POST", path, body.dump(), 8000);
         check(r, "the playback report");
+        // The channel's stream on the server's tuner is let go with the last report.
+        if (rep.event == PlaybackReport::Event::Stop && !rep.liveStreamId.empty())
+            send(session, "POST", "/LiveStreams/Close" + Query().add("liveStreamId", rep.liveStreamId).str(), "", 8000);
     }
 
     // ---------------------------------------------------------------- other devices (Connect)
@@ -1140,7 +1273,7 @@ private:
         // Artwork: the item's own, else what it inherits (a show's backdrop for its episodes, an album's cover
         // for its songs).
         const Json& tags = objectAt(j, "ImageTags");
-        const bool wide = m.type == ItemType::Episode || m.type == ItemType::Video;
+        const bool wide = m.type == ItemType::Episode || m.type == ItemType::Video || m.type == ItemType::Channel;
         m.images.primary = imageUrl(session, m.id, "Primary", str(tags, "Primary"), wide ? kStillWidth : kPosterWidth);
         if (m.images.primary.empty() && m.type == ItemType::Audio)
             m.images.primary = imageUrl(session, m.albumId, "Primary", str(j, "AlbumPrimaryImageTag"), kPosterWidth);

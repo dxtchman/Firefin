@@ -5,7 +5,9 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cctype>
 #include <cstring>
+#include <ctime>
 #include <fstream>
 #include <functional>
 #include <map>
@@ -99,6 +101,8 @@ struct FakeJellyfin : firefin::HttpTransport {
     firefin::Json sessions = firefin::Json::array();  // GET /Sessions: the apps signed in to the server
     int capabilities = 0;              // times an app said what it can do
     std::vector<std::string> sessionCommands;  // commands sent to other devices (path and query)
+    bool liveTv = true;                // Live TV is set up (a tuner and a guide)
+    std::vector<std::string> liveClosed;  // live streams the app let go
     std::vector<firefin::HttpRequest> seen;
     std::mutex mutex;
 
@@ -241,6 +245,35 @@ struct FakeJellyfin : firefin::HttpTransport {
                 {{"Text", "Hello there"}, {"Start", 10000000}},
                 {{"Text", "General Kenobi"}, {"Start", 35000000}, {"Cues", firefin::Json::array({{{"Position", 8}, {"Start", 36000000}}})}}})}}.dump());
         }
+        // ---- Live TV: three channels (listed out of order), one programme an hour on each, from the clock
+        if (path == "/LiveTv/Info") {
+            return reply(200, firefin::Json{{"IsEnabled", liveTv}, {"Services", liveTv ? firefin::Json::array({{{"Name", "M3U Tuner"}}}) : firefin::Json::array()}}.dump());
+        }
+        if (!liveTv && startsWith(path, "/LiveTv/")) return reply(404, "");
+        if (path == "/LiveTv/Channels") {
+            firefin::Json items = firefin::Json::array();
+            for (const char* ch : {"clip-ch10", "clip-ch1", "clip-ch2"}) items.push_back(liveChannel(ch, queryValue(full, "addCurrentProgram") == "true"));
+            return reply(200, firefin::Json{{"Items", items}, {"TotalRecordCount", items.size()}}.dump());
+        }
+        if (path == "/LiveTv/Programs") {
+            const int64_t from = isoMs(percentDecode(queryValue(full, "minEndDate")));
+            const int64_t to = isoMs(percentDecode(queryValue(full, "maxStartDate")));
+            std::vector<std::string> ids;
+            std::stringstream wanted(percentDecode(queryValue(full, "channelIds")));
+            for (std::string one; std::getline(wanted, one, ',');) ids.push_back(one);
+            if (ids.empty()) ids = {"clip-ch10", "clip-ch1", "clip-ch2"};
+            firefin::Json items = firefin::Json::array();
+            for (const auto& ch : ids)
+                for (int64_t h = from / 3600000 - 1; h * 3600000 <= to; h++)
+                    if ((h + 1) * 3600000 > from) items.push_back(liveProgram(ch, h));
+            return reply(200, firefin::Json{{"Items", items}}.dump());
+        }
+        if (path == "/LiveStreams/Close") {
+            liveClosed.push_back(percentDecode(queryValue(full, "liveStreamId")));
+            return reply(204, "");
+        }
+        if (startsWith(path, "/Items/clip-ch") && path.find('/', 7) == std::string::npos)
+            return reply(200, liveChannel(path.substr(7), false).dump());
         if (path == "/Sessions/Logout") return reply(204, "");
         if (startsWith(path, "/Sessions/Playing")) return reply(204, "");
         // Connect: the user's other devices, and commands sent to them.
@@ -357,6 +390,7 @@ struct FakeJellyfin : firefin::HttpTransport {
         {
             const std::string id = path.substr(7, path.size() - 7 - 13);
             if (startsWith(id, "song-")) return reply(200, songPlaybackInfo(id).dump());
+            if (startsWith(id, "clip-ch")) return reply(200, livePlaybackInfo(id).dump());
             if (startsWith(id, "clip-")) return reply(200, clipPlaybackInfo(id).dump());
             return reply(200, fixture(transcode ? "jellyfin/playback_info_transcode.json" : "jellyfin/playback_info.json"));
         }
@@ -548,6 +582,65 @@ struct FakeJellyfin : firefin::HttpTransport {
                     {"MediaStreams", streams}};
         if (transcode) source["TranscodingUrl"] = "/videos/" + id + "/stream.mkv?MediaSourceId=" + id;
         return Json{{"MediaSources", Json::array({source})}, {"PlaySessionId", "ps-" + id}};
+    }
+
+    static std::string percentDecode(const std::string& s) {
+        std::string out;
+        for (size_t i = 0; i < s.size(); i++) {
+            if (s[i] == '%' && i + 2 < s.size() + 0 && std::isxdigit(static_cast<unsigned char>(s[i + 1])) && std::isxdigit(static_cast<unsigned char>(s[i + 2]))) {
+                out += static_cast<char>(std::stoi(s.substr(i + 1, 2), nullptr, 16));
+                i += 2;
+            } else {
+                out += s[i];
+            }
+        }
+        return out;
+    }
+    static std::string isoOf(int64_t ms) {
+        const std::time_t t = static_cast<std::time_t>(ms / 1000);
+        std::tm tm{};
+        gmtime_r(&t, &tm);
+        char buf[48];
+        std::snprintf(buf, sizeof buf, "%04d-%02d-%02dT%02d:%02d:%02d.0000000Z", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec);
+        return buf;
+    }
+    static int64_t isoMs(const std::string& iso) {
+        std::tm tm{};
+        if (iso.size() < 19 || !strptime(iso.c_str(), "%Y-%m-%dT%H:%M:%S", &tm)) return 0;
+        return static_cast<int64_t>(timegm(&tm)) * 1000;
+    }
+    // The programme on a channel in one hour (hours since 1970): "Show 0" to "Show 3" in turn.
+    firefin::Json liveProgram(const std::string& channel, int64_t hour) const {
+        firefin::Json j{{"Id", "prog-" + channel + "-" + std::to_string(hour)},
+                        {"ChannelId", channel},
+                        {"Name", "Show " + std::to_string(hour % 4)},
+                        {"StartDate", isoOf(hour * 3600000)},
+                        {"EndDate", isoOf((hour + 1) * 3600000)},
+                        {"Overview", "About show " + std::to_string(hour % 4)},
+                        {"Genres", firefin::Json::array({"Comedy"})},
+                        {"IsSeries", true},
+                        {"ImageTags", {{"Primary", "pt"}}}};
+        if (hour % 4 == 3) j["EpisodeTitle"] = "The one with a title";
+        return j;
+    }
+    firefin::Json liveChannel(const std::string& id, bool withProgram) const {
+        const std::string number = id == "clip-ch10" ? "10" : id == "clip-ch1" ? "1" : "2";
+        const std::string name = id == "clip-ch10" ? "Prestige" : id == "clip-ch1" ? "Animation Domination" : "Sitcom Central";
+        firefin::Json j{{"Id", id}, {"Name", name}, {"Number", number}, {"Type", "TvChannel"}, {"MediaType", "Video"},
+                        {"ImageTags", {{"Primary", "logo"}}}};
+        if (withProgram) {
+            const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+            j["CurrentProgram"] = liveProgram(id, now / 3600000);
+        }
+        return j;
+    }
+    firefin::Json livePlaybackInfo(const std::string& id) const {
+        firefin::Json source{{"Id", "ls-" + id}, {"Container", "ts"}, {"LiveStreamId", "ls-" + id}, {"IsInfiniteStream", true},
+                             {"SupportsDirectPlay", false}, {"SupportsDirectStream", false},
+                             {"TranscodingUrl", "/videos/" + id + "/master.m3u8?MediaSourceId=ls-" + id + "&LiveStreamId=ls-" + id},
+                             {"MediaStreams", firefin::Json::array({{{"Index", 0}, {"Type", "Video"}, {"Codec", "h264"}},
+                                                                    {{"Index", 1}, {"Type", "Audio"}, {"Codec", "aac"}, {"IsDefault", true}}})}};
+        return {{"MediaSources", firefin::Json::array({source})}, {"PlaySessionId", "ps-" + id}};
     }
 
     firefin::Json songPlaybackInfo(const std::string& id) const {

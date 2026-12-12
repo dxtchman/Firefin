@@ -84,6 +84,7 @@ add_library(firefin_core STATIC
     src/room_tune.cpp
     src/radio.cpp
     src/media.cpp
+    src/livetv.cpp
     src/media_commands.cpp
     src/dj_clips.cpp
     src/music_commands.cpp

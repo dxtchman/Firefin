@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "firefin/http.hpp"
+#include "firefin/livetv.hpp"
 #include "firefin/media.hpp"
 #include "firefin/model.hpp"
 #include "firefin/playback.hpp"
@@ -89,6 +90,16 @@ public:
     // Returns the item's user data after the change.
     virtual UserData setPlayed(const Session& session, const std::string& id, bool played);
     virtual UserData setFavorite(const Session& session, const std::string& id, bool favorite);
+
+    // ---------------------------------------------------------------- live TV
+
+    // Whether the server has Live TV set up for this user (a tuner and a guide). False on servers without it.
+    virtual bool liveTvAvailable(const Session& session);
+    // Every channel the user can watch, in the server's order, each with what's on now when the server says.
+    virtual std::vector<LiveChannel> liveChannels(const Session& session);
+    // The programmes on the given channels (all when empty) that are on at any time from fromMs to toMs, by start.
+    virtual std::vector<LiveProgram> liveGuide(const Session& session, int64_t fromMs, int64_t toMs,
+                                               const std::vector<std::string>& channelIds, int limit);
 
     // ---------------------------------------------------------------- playlists
 
