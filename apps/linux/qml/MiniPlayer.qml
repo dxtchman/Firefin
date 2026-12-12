@@ -6,6 +6,8 @@ import QtQuick
 // (when it takes them); click it for the devices.
 Item {
     id: mini
+    // How much of its own glass shows (the bubble holds it unfolded, so there's none).
+    property real glassOpacity: 1
     readonly property var remote: win.elsewhere || null
     readonly property var m: win.music || ({})
     readonly property var song: remote ? remote.item : (m.song || null)
@@ -20,7 +22,7 @@ Item {
                                                  : Math.min(mini.position + 500 * (mini.m.speed || 1), mini.m.durationMs || 0)
     }
 
-    FloatingGlass { id: glass; anchors.fill: parent; source: win.glassSource; tint: Theme.surfaceHigh; shadowAlpha: 0.45; shadowSize: 16 }
+    FloatingGlass { id: glass; anchors.fill: parent; visible: mini.glassOpacity > 0.01; opacity: mini.glassOpacity; source: win.glassSource; tint: Theme.surfaceHigh; shadowAlpha: 0.45; shadowSize: 16 }
     Press { id: press; target: mini; hoverScale: 1.0; onClicked: mini.remote ? win.openDevices() : win.open("nowplaying", {}) }
     Rectangle {
         anchors.fill: parent

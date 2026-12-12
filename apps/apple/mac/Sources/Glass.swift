@@ -17,7 +17,6 @@ enum G {
     static let cardRadius: CGFloat = 22
     /// The floating mini player and tab bar: the same width and height.
     static let barHeight: CGFloat = 62
-    static let barHeightCompact: CGFloat = 50
     static let barMaxWidth: CGFloat = 460
     /// Room a page leaves at its bottom for the tab bar, and more while the mini player shows.
     static let bottomRoom: CGFloat = 120

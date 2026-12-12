@@ -934,12 +934,37 @@ internal fun AlbumRow(model: AppModel, account: String, title: String, albums: L
 
 // ---------------------------------------------------------------- playing
 
-/** The song playing, over the bottom of the screen; tap for the full player. */
+/** The song playing, over the bottom of the screen on its own; tap for the full player. */
 @Composable
 fun MiniPlayer(model: AppModel, modifier: Modifier = Modifier) {
-    val playback = model.playback
     // Another device playing while this phone isn't: its song, "Playing on …" and its controls.
-    model.connect.elsewhere?.let { RemoteMiniPlayer(model, it, modifier); return }
+    val elsewhere = model.connect.elsewhere
+    if (if (elsewhere != null) elsewhere.item == null else model.playback.song == null) return
+    val theme = LocalTheme.current
+    val glass = theme.glass
+    // Floating, it lines up with the tab bar under it: the same width and height.
+    val floating = theme.floatingBar
+    // Glass: a pill; elsewhere the theme's own corners (Cinema's are nearly square).
+    val miniShape = if (glass) RoundedCornerShape(50) else RoundedCornerShape(theme.cardRadius.coerceIn(0f, 14f).dp)
+    val press = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    Box(
+        modifier.fillMaxWidth().padding(horizontal = if (floating) BarSideGap else 8.dp).padding(top = 4.dp, bottom = if (floating) 0.dp else 4.dp)
+            .height(BarHeight)
+            .glassPress(press)
+            .then(if (glass) Modifier.shadow(16.dp, miniShape, ambientColor = Color.Black.copy(alpha = 0.45f),
+                spotColor = Color.Black.copy(alpha = 0.45f)) else Modifier)
+            .panel(miniShape, theme.surfaceHigh.toColor()),
+    ) { MiniRow(model, press, Modifier.fillMaxSize()) }
+}
+
+/**
+ * What the mini player holds, without its glass (the tab bar's bubble holds it too): the cover, the song (or "Playing
+ * on <device>"), play or pause, next, and a thin line for how far into the song.
+ */
+@Composable
+fun MiniRow(model: AppModel, press: androidx.compose.foundation.interaction.MutableInteractionSource, modifier: Modifier = Modifier) {
+    val playback = model.playback
+    model.connect.elsewhere?.let { RemoteMiniRow(model, it, press, modifier); return }
     val song = playback.song ?: return
     val theme = LocalTheme.current
     var position by remember { mutableLongStateOf(0L) }
@@ -951,23 +976,7 @@ fun MiniPlayer(model: AppModel, modifier: Modifier = Modifier) {
     }
     val duration = playback.music.optLong("durationMs")
     val glass = theme.glass
-    // Floating, it lines up with the tab bar under it: the same width and height (and shrinks with it in Glass).
-    val floating = theme.floatingBar
-    // Glass: a pill; elsewhere the theme's own corners (Cinema's are nearly square).
-    val miniShape = if (glass) RoundedCornerShape(50) else RoundedCornerShape(theme.cardRadius.coerceIn(0f, 14f).dp)
-    val height by androidx.compose.animation.core.animateDpAsState(
-        if (glass && model.barCompact) BarHeightCompact else BarHeight, label = "mini height")
-    val press = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
-    Box(
-        // Floating: the same gap above the bar's handle as the handle has to the bar.
-        modifier.fillMaxWidth().padding(horizontal = if (floating) BarSideGap else 8.dp).padding(top = 4.dp, bottom = if (floating) 0.dp else 4.dp)
-            // A set height either way (solid, under the page, it was as tall as the screen would let it be).
-            .height(if (floating) height else BarHeight)
-            .glassPress(press)
-            .then(if (glass) Modifier.shadow(16.dp, miniShape, ambientColor = Color.Black.copy(alpha = 0.45f),
-                spotColor = Color.Black.copy(alpha = 0.45f)) else Modifier)
-            .panel(miniShape, theme.surfaceHigh.toColor()),
-    ) {
+    Box(modifier) {
         Row(
             Modifier.fillMaxSize().clickable(interactionSource = press, indication = null) { model.open(NowPlayingPage()) }
                 // Sideways swipes it away completely (and pauses); down tucks it into the pill; up opens the player.

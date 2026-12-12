@@ -150,11 +150,14 @@ struct RemoteMiniPlayer: View {
     @EnvironmentObject var model: AppModel
     @ObservedObject var connect = ConnectModel.shared
     let device: JSON
+    /// False inside the bottom bubble, which holds the glass.
+    var glass = true
+    var height: CGFloat = G.barHeight
     @State private var hovering = false
 
     var body: some View {
         let song = device.o("item")
-        let h = model.barCompact ? G.barHeightCompact : G.barHeight
+        let h = height
         let name = device.s("name")
         HStack(spacing: 0) {
             MusicCover(url: song.image, size: h - 12, round: true)
@@ -195,7 +198,7 @@ struct RemoteMiniPlayer: View {
             .allowsHitTesting(false)
             .padding(.horizontal, 28).padding(.bottom, 3)
         }
-        .floatingGlass(Capsule())
+        .modifier(MiniGlass(on: glass))
         .brightness(hovering ? 0.03 : 0)
         .scaleEffect(hovering ? 1.012 : 1)
         .animation(G.hover, value: hovering)

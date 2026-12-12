@@ -32,7 +32,7 @@ ApplicationWindow {
     property bool refreshing: false
     property int refreshCount: 0          // goes up with Refresh: the Media pages load again
     property string tab: dev.tab || ""
-    property bool barCompact: false       // scrolled down: the tab bar shows its icons only
+    property bool barCompact: !!dev.compact   // scrolled down: the bar is folded into its home button
     property string problem: ""
 
     readonly property var mediaLibraries: libraries.filter(function(l) { return l.tab === "movies_tv" })
@@ -54,7 +54,7 @@ ApplicationWindow {
     readonly property Item topPage: pageStack.length ? pageStack[pageStack.length - 1] : null
     readonly property string topKind: topPage ? topPage.kind : ""
     readonly property bool musicActive: !!(music && music.song)
-    readonly property bool miniShown: (musicActive || !!elsewhere) && accounts.length > 0 && ["nowplaying", "queue", "djdeck"].indexOf(topKind) < 0
+    readonly property bool miniShown: !dev.nosong && (musicActive || !!elsewhere) && accounts.length > 0 && ["nowplaying", "queue", "djdeck"].indexOf(topKind) < 0
 
     // Connect: the user's other devices (connect.devices) and what plays on them.
     property var devices: []
@@ -81,8 +81,9 @@ ApplicationWindow {
     // Ctrl+F: the tab showing puts the cursor in its search field.
     signal findRequested()
 
-    // A tab's page scrolled by d (now at y): down shrinks the tab bar to its icons, up (or the top) brings it back.
+    // A tab's page scrolled by d (now at y): down folds the bottom bubble, up (or the top) opens it again.
     function scrolledBy(d, y) {
+        if (dev.compact) return       // (the screenshot tool holds the bar folded)
         if (y <= 8) barCompact = false
         else if (d > 6) barCompact = true
         else if (d < -6) barCompact = false
@@ -463,7 +464,7 @@ ApplicationWindow {
         }
     }
     onVisibilityChanged: if (!dev.hidden) core.call("connect.watch", { on: visibility !== Window.Minimized && visibility !== Window.Hidden }, function() {})
-    onCurrentTabChanged: { barCompact = false; savePlace() }
+    onCurrentTabChanged: { barCompact = !!dev.compact; savePlace() }
     onAccountsChanged: if (accounts.length === 0) { pageStack.forEach(function(p) { p.destroy() }); pageStack = [] }
     // The start options' page, once there's something to show.
     property bool devPageOpened: false
@@ -704,25 +705,13 @@ ApplicationWindow {
         visible: false
     }
 
-    // Floating at the bottom: the mini player above the tab bar, the same width.
-    Column {
+    // Floating at the bottom: the tab bar and the mini player as one bubble.
+    GlassTabBar {
         id: floating
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
         anchors.bottomMargin: win.tabBarShown ? 10 : 8
         width: Math.min(Theme.barMaxWidth, win.width - 32)
-        spacing: 10
-        MiniPlayer {
-            width: parent.width
-            visible: win.miniShown
-            height: win.barCompact && win.tabBarShown ? Theme.barHeightCompact : Theme.barHeight
-            Behavior on height { SpringAnimation { spring: 5; damping: 0.4; epsilon: 0.2 } }
-        }
-        GlassTabBar {
-            width: parent.width
-            visible: win.tabBarShown
-            compact: win.barCompact
-        }
     }
 
     // A problem, at the top for a few seconds.

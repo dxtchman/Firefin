@@ -166,8 +166,8 @@ struct PageView: View {
     }
 }
 
-/// The mini player (while music plays) above the tab bar (on the tabs), centred: floating glass capsules of the
-/// same width and height.
+/// The bottom of the window: on the tabs, one bubble of glass holding the song (while music plays) above Media,
+/// Music and Profile; on a page over the tabs, just the song in its own capsule.
 struct BottomFloat: View {
     @EnvironmentObject var model: AppModel
     @ObservedObject private var connect = ConnectModel.shared
@@ -178,16 +178,15 @@ struct BottomFloat: View {
         let elsewhere = connect.elsewhere(playingHere: model.playing)
         let mini = (model.song != nil || elsewhere != nil) && top != .nowPlaying && top != .queue && top != .djDeck
         let tabs = top == nil
-        VStack(spacing: 8) {
-            if mini {
+        Group {
+            if tabs {
+                BottomBubble(mini: mini, elsewhere: elsewhere)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            } else if mini {
                 Group {
                     if let elsewhere { RemoteMiniPlayer(device: elsewhere) } else { MiniPlayer() }
                 }
                 .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-            if tabs {
-                GlassTabBar()
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
         .frame(maxWidth: G.barMaxWidth)
@@ -195,40 +194,89 @@ struct BottomFloat: View {
         .padding(.bottom, 14)
         .animation(.spring(response: 0.42, dampingFraction: 0.86), value: mini)
         .animation(.spring(response: 0.42, dampingFraction: 0.86), value: tabs)
-        .animation(.spring(response: 0.35, dampingFraction: 0.8), value: model.barCompact)
     }
 }
 
-/// The tab bar: a floating capsule of glass. The chosen tab is full white and semibold, the others dimmer; a lens
-/// follows the pointer. While a page scrolls down it shrinks to its icons.
-struct GlassTabBar: View {
+/// The tab bar and the mini player as one bubble of glass, after Apple Music's: the song on top (while one plays),
+/// the tabs under it. While a page scrolls down it folds with a spring: the tabs slide together into one round home
+/// button on the left showing the tab you're on, and the song becomes a capsule beside it. Click the home button (or
+/// scroll up) to open it again. The chosen tab is full white and semibold, the others dimmer; a lens follows the pointer.
+struct BottomBubble: View {
     @EnvironmentObject var model: AppModel
+    let mini: Bool
+    let elsewhere: JSON?
     @State private var hover: Tab?
     @Namespace private var lens
 
     var body: some View {
-        let compact = model.barCompact
-        HStack(spacing: 0) {
-            ForEach(Tab.allCases) { t in
-                TabBarItem(tab: t, chosen: t == model.tab, compact: compact, hovered: hover == t, lens: lens) {
-                    model.choose(t)
-                }
-                .onHover { on in
-                    withAnimation(.spring(response: 0.32, dampingFraction: 0.8)) {
-                        if on { hover = t } else if hover == t { hover = nil }
+        let folded = model.barCompact
+        let tabs = Tab.allCases
+        let height: CGFloat = folded ? 54 : G.barHeight + (mini ? 54 : 0)
+        GeometryReader { g in
+            let w = g.size.width
+            let tabW = (w - 8) / CGFloat(tabs.count)
+            ZStack(alignment: .bottomLeading) {
+                // The bubble's glass: the whole bar open, the home button folded.
+                Color.clear
+                    .frame(width: folded ? 54 : w, height: height)
+                    .floatingGlass(RoundedRectangle(cornerRadius: min(height / 2, 31), style: .continuous))
+                // A hairline between the song and the tabs while they share the bubble.
+                Rectangle().fill(Color.white.opacity(0.10))
+                    .frame(width: max(0, w - 48), height: 1)
+                    .padding(.leading, 24).padding(.bottom, 58)
+                    .opacity(mini && !folded ? 1 : 0)
+                // The tabs; folded, they all sit on the home button and only the chosen one shows.
+                ForEach(Array(tabs.enumerated()), id: \.element) { i, t in
+                    TabBarItem(tab: t, chosen: t == model.tab, compact: folded, hovered: !folded && hover == t, lens: lens) {
+                        model.choose(t)
                     }
+                    .onHover { on in
+                        withAnimation(.spring(response: 0.32, dampingFraction: 0.8)) {
+                            if on { hover = t } else if hover == t { hover = nil }
+                        }
+                    }
+                    .frame(width: tabW, height: 54)
+                    .padding(.leading, 4 + tabW * CGFloat(i)).padding(.bottom, 4)
+                    .offset(x: folded ? 23 - tabW * (CGFloat(i) + 0.5) : 0)
+                    .opacity(folded && t != model.tab ? 0 : 1)
+                    .allowsHitTesting(!folded)
+                }
+                // The song: a row inside the bubble; folded, a capsule of its own beside the home button.
+                if mini {
+                    Group {
+                        if let elsewhere {
+                            RemoteMiniPlayer(device: elsewhere, glass: false, height: 54)
+                        } else {
+                            MiniPlayer(glass: false, height: 54)
+                        }
+                    }
+                    .frame(width: max(0, folded ? w - 62 : w - 8), height: 54)
+                    .background { Color.clear.floatingGlass(Capsule()).opacity(folded ? 1 : 0) }
+                    .padding(.leading, folded ? 62 : 4).padding(.bottom, folded ? 0 : 58)
+                    .transition(.opacity)
+                }
+                // Folded, the home button: click it to open the bar.
+                if folded {
+                    Button { model.barCompact = false } label: {
+                        Color.clear.frame(width: 54, height: 54).contentShape(Circle())
+                    }
+                    .buttonStyle(PressStyle())
+                    .help("Show the tabs")
+                    .accessibilityLabel("Show the tabs")
                 }
             }
+            .frame(width: w, height: height, alignment: .bottomLeading)
         }
-        .padding(4)
-        .frame(height: compact ? G.barHeightCompact : G.barHeight)
-        .floatingGlass(Capsule())
+        .frame(height: height)
+        .animation(.spring(response: 0.5, dampingFraction: 0.78), value: folded)
+        .animation(.spring(response: 0.42, dampingFraction: 0.86), value: mini)
     }
 }
 
 struct TabBarItem: View {
     let tab: Tab
     let chosen: Bool
+    /// Folded into the home button: the label goes and the icon settles in the middle.
     let compact: Bool
     let hovered: Bool
     let lens: Namespace.ID
@@ -238,12 +286,12 @@ struct TabBarItem: View {
         Button(action: action) {
             VStack(spacing: 2) {
                 Image(systemName: tab.icon)
-                    .font(.system(size: compact ? 18 : 20, weight: .semibold))
-                    .frame(height: compact ? 22 : 24)
-                if !compact {
-                    Text(tab.title).font(.system(size: 10.5, weight: chosen ? .semibold : .medium)).lineLimit(1)
-                }
+                    .font(.system(size: 20, weight: .semibold))
+                    .frame(height: 24)
+                Text(tab.title).font(.system(size: 10.5, weight: chosen ? .semibold : .medium)).lineLimit(1)
+                    .opacity(compact ? 0 : 1)
             }
+            .offset(y: compact ? 7 : 0)
             .foregroundStyle(chosen ? G.text : G.text.opacity(0.62))
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background {
@@ -262,15 +310,28 @@ struct TabBarItem: View {
     }
 }
 
+/// A mini player's own glass capsule, or none when the bottom bubble holds it.
+struct MiniGlass: ViewModifier {
+    let on: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if on { content.floatingGlass(Capsule()) } else { content }
+    }
+}
+
 /// The song playing, floating over the bottom: its cover round, the song and who it's by, play/pause and next, a
 /// thin line for how far in. Click for Now playing.
 struct MiniPlayer: View {
     @EnvironmentObject var model: AppModel
+    /// False inside the bottom bubble, which holds the glass.
+    var glass = true
+    var height: CGFloat = G.barHeight
     @State private var hovering = false
 
     var body: some View {
         let song = model.song ?? [:]
-        let h = model.barCompact ? G.barHeightCompact : G.barHeight
+        let h = height
         HStack(spacing: 0) {
             MusicCover(url: song.image, size: h - 12, round: true)
             VStack(alignment: .leading, spacing: 1) {
@@ -291,7 +352,7 @@ struct MiniPlayer: View {
         .overlay(alignment: .bottom) {
             MiniProgress().padding(.horizontal, 28).padding(.bottom, 3)
         }
-        .floatingGlass(Capsule())
+        .modifier(MiniGlass(on: glass))
         .brightness(hovering ? 0.03 : 0)
         .scaleEffect(hovering ? 1.012 : 1)
         .animation(G.hover, value: hovering)

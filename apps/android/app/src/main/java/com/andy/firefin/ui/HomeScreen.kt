@@ -73,6 +73,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.requiredHeight
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -201,7 +203,7 @@ fun HomeScreen(model: AppModel) {
                 onDj = model.musicAccount?.takeIf { music }?.let { account -> { model.open(DjDeckPage(account)) } }) {
                 scope.launch { if (music) model.syncMusic() else model.refresh() }
             }
-            // Scrolling down shrinks the Glass tab bar to its icons; scrolling up brings it back.
+            // Scrolling down folds the bar into its home button (and the song into a capsule beside it); scrolling up opens it again.
             val scrollWatch = remember {
                 object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
                     override fun onPreScroll(available: androidx.compose.ui.geometry.Offset,
@@ -222,7 +224,7 @@ fun HomeScreen(model: AppModel) {
                 val i = tabs.indexOfFirst { it.id == selected.id }
                 if (i >= 0 && i != tabPager.settledPage) tabPager.animateScrollToPage(i)
             }
-            Box(Modifier.weight(1f).fillMaxWidth().then(if (theme.glass) Modifier.nestedScroll(scrollWatch) else Modifier)) {
+            Box(Modifier.weight(1f).fillMaxWidth().then(if (theme.glass || theme.floatingBar) Modifier.nestedScroll(scrollWatch) else Modifier)) {
                 androidx.compose.foundation.pager.HorizontalPager(state = tabPager, key = { tabs[it].id },
                     modifier = Modifier.fillMaxSize()) { i ->
                     when (tabs[i].id) {
@@ -337,9 +339,10 @@ private fun HeaderButton(icon: ImageVector, label: String, onClick: () -> Unit) 
  */
 @Composable
 private fun BottomBar(tabs: List<TabUi>, selected: String, onTuck: () -> Unit, compact: Boolean = false,
-                      onSelect: (String) -> Unit, allTabs: List<TabUi> = tabs) {
+                      onSelect: (String) -> Unit, allTabs: List<TabUi> = tabs, onExpand: () -> Unit = {},
+                      now: (@Composable (androidx.compose.foundation.interaction.MutableInteractionSource) -> Unit)? = null) {
     val theme = LocalTheme.current
-    if (theme.glass) return GlassTabBar(tabs, allTabs, selected, compact, onTuck, onSelect)
+    if (theme.glass || theme.floatingBar) return GlassTabBar(tabs, allTabs, selected, compact, onTuck, onSelect, onExpand, now)
     val shape = RoundedCornerShape(theme.barRadius.dp)
     val surface = theme.surface.toColor().copy(alpha = if (theme.glass) 0.82f else 1f)
     val outer = if (theme.floatingBar) Modifier.navigationBarsPadding().padding(horizontal = BarSideGap, vertical = 8.dp)
@@ -386,34 +389,60 @@ internal fun PreviewTabBar() {
 @Composable
 private fun BottomControls(model: AppModel, tabs: List<TabUi>, selected: String, onSelect: (String) -> Unit) {
     val theme = LocalTheme.current
+    val playback = model.playback
+    val elsewhere = model.connect.elsewhere
+    val hasSong = if (elsewhere != null) elsewhere.item != null else playback.song != null
+    val nowShown = hasSong && !playback.miniTucked && !playback.miniGone
+    val nowRow: (@Composable (androidx.compose.foundation.interaction.MutableInteractionSource) -> Unit)? =
+        if (nowShown) { { press -> MiniRow(model, press, Modifier.fillMaxSize()) } } else null
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-        if (!model.playback.miniTucked && !model.playback.miniGone) MiniPlayer(model)
-        if (model.barTucked) TuckedHandle(model, atBottom = true)
-        else {
-            if (model.playback.miniTucked) TuckedHandle(model, atBottom = false)
+        if ((theme.glass || theme.floatingBar) && !model.barTucked) {
+            // One bubble: the song on top, the tabs under it; scrolled down, a home button with the song beside it.
+            if (playback.miniTucked) TuckedHandle(model, atBottom = false)
             BottomBar(tabs, selected, onTuck = { model.barTucked = true }, compact = model.barCompact, onSelect = onSelect,
-                allTabs = model.tabs)
+                allTabs = model.tabs, onExpand = { model.barCompact = false },
+                now = nowRow)
+        } else {
+            if (nowShown) MiniPlayer(model)
+            if (model.barTucked) TuckedHandle(model, atBottom = true)
+            else {
+                if (playback.miniTucked) TuckedHandle(model, atBottom = false)
+                BottomBar(tabs, selected, onTuck = { model.barTucked = true }, compact = model.barCompact, onSelect = onSelect,
+                    allTabs = model.tabs)
+            }
         }
     }
 }
 
+private fun lerpF(a: Float, b: Float, t: Float) = a + (b - a) * t
+
 /**
- * The Glass theme's tab bar, after Apple's Liquid Glass: a floating capsule of clear glass; a brighter lens slides to
- * the chosen tab with a spring; while you scroll down it shrinks to its icons. Swipe it down (or tap the handle) to
- * tuck it away.
+ * The tab bar and the mini player as one bubble of glass, after Apple Music's: the song on top (when one plays), the
+ * tabs under it; a brighter lens slides to the chosen tab with a spring. Scrolling down folds it with a spring: the
+ * tabs slide together into one round home button on the left, showing the tab you're on, and the song becomes a
+ * capsule beside it. Tap the home button (or scroll up) to open it again. Swipe it down (or tap the handle) to tuck it.
  */
 @Composable
-private fun GlassTabBar(tabs: List<TabUi>, allTabs: List<TabUi>, selected: String, compact: Boolean, onTuck: () -> Unit,
-                        onSelect: (String) -> Unit) {
+private fun GlassTabBar(tabs: List<TabUi>, allTabs: List<TabUi>, selected: String, collapsed: Boolean, onTuck: () -> Unit,
+                        onSelect: (String) -> Unit, onExpand: () -> Unit,
+                        now: (@Composable (androidx.compose.foundation.interaction.MutableInteractionSource) -> Unit)?) {
     val theme = LocalTheme.current
     val context = androidx.compose.ui.platform.LocalContext.current
     val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     val editing = TabLayout.editing
     var removing by remember { mutableStateOf<TabUi?>(null) }
-    val shape = RoundedCornerShape(50)
-    val index = tabs.indexOfFirst { it.id == selected }.coerceAtLeast(0)
-    val height by androidx.compose.animation.core.animateDpAsState(if (compact) BarHeightCompact else BarHeight,
-        androidx.compose.animation.core.spring(dampingRatio = 0.8f, stiffness = 500f), label = "height")
+    // Rearranging needs the whole bar.
+    LaunchedEffect(editing) { if (editing) onExpand() }
+    // 0 open, 1 folded: everything below follows this one spring.
+    val t by androidx.compose.animation.core.animateFloatAsState(if (collapsed) 1f else 0f,
+        androidx.compose.animation.core.spring(dampingRatio = 0.78f, stiffness = 380f), label = "fold")
+    // 1 while a song shows in the bubble.
+    val p by androidx.compose.animation.core.animateFloatAsState(if (now != null) 1f else 0f,
+        androidx.compose.animation.core.tween(250), label = "song")
+    val tc = t.coerceIn(0f, 1f)
+    val openH = 62f + 54f * p
+    val shownH = lerpF(openH, 54f, t).coerceAtLeast(0f)
+    val shadowColor = Color.Black.copy(alpha = 0.5f)
     Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         // Editing: the tabs you removed, to add back, and Done.
         if (editing) {
@@ -432,21 +461,29 @@ private fun GlassTabBar(tabs: List<TabUi>, allTabs: List<TabUi>, selected: Strin
                         .padding(horizontal = 16.dp, vertical = 8.dp))
             }
         }
-        // The handle: tap it (or swipe the bar down) to tuck the bar away.
-        Box(Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onTuck).padding(horizontal = 20.dp, vertical = 4.dp)) {
-            Box(Modifier.size(width = 26.dp, height = 3.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = 0.35f)))
+        // The handle: tap it (or swipe the bar down) to tuck the bar away. It folds away with the bar.
+        Box(Modifier.height(lerpF(11f, 0f, t).coerceAtLeast(0f).dp).clipToBounds().graphicsLayer { alpha = 1f - tc },
+            contentAlignment = Alignment.TopCenter) {
+            Box(Modifier.requiredHeight(11.dp).clip(RoundedCornerShape(8.dp)).clickable(enabled = !collapsed, onClick = onTuck)
+                .padding(horizontal = 20.dp, vertical = 4.dp)) {
+                Box(Modifier.size(width = 26.dp, height = 3.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = 0.35f)))
+            }
         }
-        BoxWithConstraints(
-            Modifier.fillMaxWidth().padding(horizontal = BarSideGap)
-                .shadow(18.dp, shape, ambientColor = Color.Black.copy(alpha = 0.5f), spotColor = Color.Black.copy(alpha = 0.5f))
-                .panel(shape, theme.surface.toColor())
-                .swipeVertical(onUp = {}, onDown = onTuck)
-                .height(height)
-                .padding(4.dp),
-        ) {
-            val itemWidth = maxWidth / tabs.size.coerceAtLeast(1)
+        BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = BarSideGap).height(shownH.dp)) {
+            val w = maxWidth.value
             val density = androidx.compose.ui.platform.LocalDensity.current
+            // The bubble's glass: the whole bar open, the home button folded.
+            val bubbleH = lerpF(openH, 54f, t).coerceAtLeast(0f)
+            val bubble = RoundedCornerShape(minOf(bubbleH / 2f, 31f).dp)
+            Box(Modifier.align(Alignment.BottomStart).size(lerpF(w, 54f, t).coerceAtLeast(0f).dp, bubbleH.dp)
+                .shadow(18.dp, bubble, ambientColor = shadowColor, spotColor = shadowColor)
+                .panel(bubble, theme.surface.toColor()))
+            // The tabs: drag along them to slide between tabs, hold to rearrange. Folded, they all sit on the home button.
+            val rowW = w - 8f
+            val itemWidth = (rowW / tabs.size.coerceAtLeast(1)).dp
             val itemPx = with(density) { itemWidth.toPx() }
+            val homeShift = with(density) { 23.dp.toPx() }
+            val lens = RoundedCornerShape(50)
             // Drag along the bar to slide between tabs: a glass lens follows the finger, and letting go picks the tab
             // under it. Otherwise the chosen tab simply shows brighter (no box behind it).
             var dragX by remember { mutableStateOf<Float?>(null) }
@@ -455,27 +492,29 @@ private fun GlassTabBar(tabs: List<TabUi>, allTabs: List<TabUi>, selected: Strin
             val latestTabs by androidx.compose.runtime.rememberUpdatedState(tabs)
             val latestPx by androidx.compose.runtime.rememberUpdatedState(itemPx)
             val latestSelect by androidx.compose.runtime.rememberUpdatedState(onSelect)
-            Box(Modifier.fillMaxSize().pointerInput(editing) {
-                if (editing) return@pointerInput  // while editing, dragging a tab moves it instead
-                detectHorizontalDragGestures(
-                    onDragStart = { dragX = it.x },
-                    onDragEnd = {
-                        val x = dragX
-                        dragX = null
-                        if (x != null && latestTabs.isNotEmpty()) {
-                            val i = (x / latestPx).toInt().coerceIn(0, latestTabs.size - 1)
-                            latestSelect(latestTabs[i].id)
-                        }
-                    },
-                    onDragCancel = { dragX = null },
-                ) { change, amount ->
-                    change.consume()
-                    dragX = ((dragX ?: change.position.x) + amount).coerceIn(0f, latestPx * latestTabs.size - 1f)
-                }
-            }) {
+            Box(Modifier.align(Alignment.BottomStart).offset(4.dp, (-4).dp).width(rowW.dp).height(54.dp)
+                .then(if (collapsed) Modifier else Modifier.swipeVertical(onUp = {}, onDown = onTuck))
+                .pointerInput(editing, collapsed) {
+                    if (editing || collapsed) return@pointerInput  // while editing, dragging a tab moves it instead
+                    detectHorizontalDragGestures(
+                        onDragStart = { dragX = it.x },
+                        onDragEnd = {
+                            val x = dragX
+                            dragX = null
+                            if (x != null && latestTabs.isNotEmpty()) {
+                                val i = (x / latestPx).toInt().coerceIn(0, latestTabs.size - 1)
+                                latestSelect(latestTabs[i].id)
+                            }
+                        },
+                        onDragCancel = { dragX = null },
+                    ) { change, amount ->
+                        change.consume()
+                        dragX = ((dragX ?: change.position.x) + amount).coerceIn(0f, latestPx * latestTabs.size - 1f)
+                    }
+                }) {
                 dragX?.let { x ->
                     val lensX = with(density) { (x - itemPx / 2).coerceIn(0f, itemPx * (tabs.size - 1)).toDp() }
-                    Box(Modifier.offset(x = lensX).width(itemWidth).fillMaxHeight().glassLens(shape))
+                    Box(Modifier.offset(x = lensX).width(itemWidth).fillMaxHeight().glassLens(lens))
                 }
                 // While editing, the tabs jiggle, as on an iPhone's home screen.
                 val jiggle = androidx.compose.animation.core.rememberInfiniteTransition(label = "jiggle")
@@ -488,9 +527,12 @@ private fun GlassTabBar(tabs: List<TabUi>, allTabs: List<TabUi>, selected: Strin
                         val tint by androidx.compose.animation.animateColorAsState(
                             if (chosen) theme.text.toColor() else theme.text.toColor().copy(alpha = 0.62f), label = "tab tint")
                         var moved by remember(tab.id) { mutableStateOf(0f) }
+                        val isHome = tab.id == selected
                         Box(Modifier.width(itemWidth).fillMaxHeight()
                             .graphicsLayer {
-                                translationX = moved
+                                // Folding: every tab slides to the home button; the other tabs fade out as they meet.
+                                translationX = moved + (homeShift - itemPx * (i + 0.5f)) * tc
+                                alpha = if (isHome) 1f else 1f - tc
                                 rotationZ = if (editing) (if (i % 2 == 0) wobble else -wobble) else 0f
                             }
                             .then(if (editing) Modifier.pointerInput(tab.id, tabs.size) {
@@ -507,7 +549,7 @@ private fun GlassTabBar(tabs: List<TabUi>, allTabs: List<TabUi>, selected: Strin
                             @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
                             Column(
                                 Modifier.fillMaxSize().glassPress(press)
-                                    .combinedClickable(interactionSource = press, indication = null,
+                                    .combinedClickable(interactionSource = press, indication = null, enabled = !collapsed,
                                         onLongClick = {
                                             haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
                                             TabLayout.editing = true
@@ -515,10 +557,13 @@ private fun GlassTabBar(tabs: List<TabUi>, allTabs: List<TabUi>, selected: Strin
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.Center,
                             ) {
-                                Icon(tabIcon(tab.id), contentDescription = tab.title, modifier = Modifier.size(if (compact) 22.dp else 24.dp),
+                                // The label goes as the icon settles in the middle of the round button.
+                                Icon(tabIcon(tab.id), contentDescription = tab.title,
+                                    modifier = Modifier.size(24.dp).graphicsLayer { translationY = 6.5.dp.toPx() * tc },
                                     tint = tint)
-                                if (!compact) Text(tab.title, fontSize = 10.5.sp, maxLines = 1,
-                                    fontWeight = if (chosen) FontWeight.SemiBold else FontWeight.Medium, color = tint)
+                                Text(tab.title, fontSize = 10.5.sp, maxLines = 1,
+                                    fontWeight = if (chosen) FontWeight.SemiBold else FontWeight.Medium, color = tint,
+                                    modifier = Modifier.graphicsLayer { alpha = 1f - tc })
                             }
                             // The − to remove it (Profile stays: settings live there).
                             if (editing && tab.id != "profile") Box(Modifier.align(Alignment.TopStart).padding(start = 6.dp, top = 2.dp)
@@ -530,6 +575,24 @@ private fun GlassTabBar(tabs: List<TabUi>, allTabs: List<TabUi>, selected: Strin
                     }
                 }
             }
+            if (now != null) {
+                // A hairline between the song and the tabs while they share the bubble.
+                Box(Modifier.align(Alignment.BottomStart).offset(24.dp, (-58).dp).width((w - 48f).coerceAtLeast(0f).dp).height(1.dp)
+                    .graphicsLayer { alpha = (1f - tc) * p }.background(Color.White.copy(alpha = 0.10f)))
+                // The song: a row inside the bubble; folded, a capsule of its own beside the home button.
+                val capsule = RoundedCornerShape(27.dp)
+                val press = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+                Box(Modifier.align(Alignment.BottomStart)
+                    .offset(lerpF(4f, 62f, t).dp, (-lerpF(58f, 0f, t)).dp)
+                    .size(lerpF(w - 8f, w - 62f, t).coerceAtLeast(0f).dp, 54.dp)) {
+                    Box(Modifier.fillMaxSize().graphicsLayer { alpha = tc }
+                        .shadow(16.dp, capsule, ambientColor = shadowColor, spotColor = shadowColor)
+                        .panel(capsule, theme.surfaceHigh.toColor()))
+                    Box(Modifier.fillMaxSize().graphicsLayer { alpha = p }.glassPress(press).clip(capsule)) { now(press) }
+                }
+            }
+            // Folded, the home button: tap it to open the bar.
+            if (collapsed) Box(Modifier.align(Alignment.BottomStart).size(54.dp).clip(CircleShape).clickable(onClick = onExpand))
         }
     }
     removing?.let { t ->

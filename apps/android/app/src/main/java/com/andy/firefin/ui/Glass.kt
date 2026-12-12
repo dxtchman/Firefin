@@ -97,7 +97,6 @@ class MenuRequest(val anchor: Offset, val entries: List<MenuEntry>)
 /** The floating mini player and tab bar line up: the same gap at the sides, the same height. */
 val BarSideGap = 16.dp
 val BarHeight = 62.dp
-val BarHeightCompact = 50.dp
 
 /**
  * What the glass panels show through them: the page under them, recorded as it draws (set by the screen that has

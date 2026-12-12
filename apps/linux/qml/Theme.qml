@@ -35,7 +35,6 @@ QtObject {
 
     // The floating mini player and tab bar: the same width and height (smaller while scrolled down).
     readonly property int barHeight: 62
-    readonly property int barHeightCompact: 50
     readonly property int barMaxWidth: 460
 
     // The backdrops: top and bottom of the wash, and the two glows (none for Midnight). Now playing is the song's cover.

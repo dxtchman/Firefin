@@ -2,7 +2,6 @@ package com.andy.firefin.ui
 
 import android.os.SystemClock
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
@@ -273,11 +272,11 @@ fun connectTint(): Color {
 // ---------------------------------------------------------------- the mini player, playing elsewhere
 
 /**
- * The mini player while another device plays and this phone doesn't: its song, "Playing on <device>", and its
+ * The mini player's row while another device plays and this phone doesn't: its song, "Playing on <device>", and its
  * controls when it takes them. Tap for the devices sheet.
  */
 @Composable
-fun RemoteMiniPlayer(model: AppModel, device: Device, modifier: Modifier = Modifier) {
+fun RemoteMiniRow(model: AppModel, device: Device, press: MutableInteractionSource, modifier: Modifier = Modifier) {
     val connect = model.connect
     val song = device.item ?: return
     val theme = LocalTheme.current
@@ -289,19 +288,8 @@ fun RemoteMiniPlayer(model: AppModel, device: Device, modifier: Modifier = Modif
         }
     }
     val glass = theme.glass
-    val floating = theme.floatingBar
-    val shape = if (glass) RoundedCornerShape(50) else RoundedCornerShape(14.dp)
-    val height by animateDpAsState(if (glass && model.barCompact) BarHeightCompact else BarHeight, label = "mini height")
-    val press = remember { MutableInteractionSource() }
     val accent = connectTint()
-    Box(
-        modifier.fillMaxWidth().padding(horizontal = if (floating) BarSideGap else 8.dp).padding(top = 4.dp, bottom = if (floating) 0.dp else 4.dp)
-            .then(if (floating) Modifier.height(height) else Modifier)
-            .glassPress(press)
-            .then(if (glass) Modifier.shadow(16.dp, shape, ambientColor = Color.Black.copy(alpha = 0.45f),
-                spotColor = Color.Black.copy(alpha = 0.45f)) else Modifier)
-            .panel(shape, theme.surfaceHigh.toColor()),
-    ) {
+    Box(modifier) {
         Row(
             Modifier.fillMaxSize().clickable(interactionSource = press, indication = null) { connect.openSheet() }
                 .swipeVertical(onUp = { connect.openSheet() }, onDown = {})
