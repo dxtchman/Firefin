@@ -33,6 +33,9 @@ ApplicationWindow {
     property int refreshCount: 0          // goes up with Refresh: the Media pages load again
     property string tab: dev.tab || ""
     property bool barCompact: !!dev.compact   // scrolled down: the bar is folded into its home button
+    property bool barTucked: !!dev.barTucked  // swiped down: the bar is a small chevron button
+    property bool songTucked: !!dev.songTucked  // swiped down on the song: a small pill with its cover
+    function bringBack() { barTucked = false; songTucked = false }
     property string problem: ""
 
     // The Live TV library is its own section (Live TV), not a grid to browse.
@@ -78,9 +81,10 @@ ApplicationWindow {
         return null
     }
     onPlayingHereChanged: if (playingHere) shownElsewhere = ""
+    onMusicActiveChanged: if (!musicActive && !elsewhere) songTucked = false
     readonly property bool tabBarShown: accounts.length > 0 && pageStack.length === 0
     // Room a page leaves at its bottom for what floats over it.
-    readonly property real bottomRoom: (tabBarShown ? 120 : 24) + (miniShown ? (tabBarShown ? 72 : 78) : 0)
+    readonly property real bottomRoom: tabBarShown ? (miniShown ? 176 : 112) : (miniShown ? 102 : 24)
     // What floating glass shows through it.
     readonly property Item glassSource: pageBlur
 
@@ -774,7 +778,7 @@ ApplicationWindow {
         id: floating
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
-        anchors.bottomMargin: win.tabBarShown ? 10 : 8
+        anchors.bottomMargin: 10
         width: Math.min(Theme.barMaxWidth, win.width - 32)
     }
 

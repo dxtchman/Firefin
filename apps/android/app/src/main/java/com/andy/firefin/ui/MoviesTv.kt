@@ -88,7 +88,7 @@ fun MoviesTvTab(model: AppModel) {
         (if (model.liveAccounts.isNotEmpty()) listOf("livetv" to "Live TV") else emptyList()) +
         libraries.map { (it.accountId + "/" + it.id) to it.name }
     val scope = rememberCoroutineScope()
-    val bottomRoom = (if (theme.floatingBar) 120.dp else 16.dp) + (if (model.playback.musicActive && theme.floatingBar) 72.dp else 0.dp)
+    val bottomRoom = floatingRoom(model, 16.dp)
     val pager = androidx.compose.foundation.pager.rememberPagerState(
         initialPage = sections.indexOfFirst { it.first == home.section }.coerceAtLeast(0)) { sections.size }
     val chips = androidx.compose.foundation.lazy.rememberLazyListState()
@@ -155,7 +155,7 @@ private fun MediaHomeRows(model: AppModel) {
     LaunchedEffect(first) {
         if (first.startsWith("spotlight:") && model.homeList.firstVisibleItemIndex <= 2) model.homeList.scrollToItem(0)
     }
-    val bottomRoom = if (theme.floatingBar) 120.dp else 16.dp
+    val bottomRoom = floatingRoom(model, 16.dp)
     val libraries = model.librariesFor("movies_tv")
 
     LazyColumn(state = model.homeList, contentPadding = PaddingValues(bottom = bottomRoom),

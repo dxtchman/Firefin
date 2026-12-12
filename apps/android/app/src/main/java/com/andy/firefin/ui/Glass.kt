@@ -96,7 +96,26 @@ class MenuRequest(val anchor: Offset, val entries: List<MenuEntry>)
 
 /** The floating mini player and tab bar line up: the same gap at the sides, the same height. */
 val BarSideGap = 16.dp
-val BarHeight = 62.dp
+val BarHeight = 56.dp
+
+// The floating pieces (bubble, home button, song capsule, tucked pill) share one height family, gap and shadow.
+const val FloatH = 56f        // the home circle, the song capsule and row, the tucked pill
+const val SongRow = 56f
+const val FloatGap = 8f       // between pieces
+const val PillW = 92f         // the tucked song: cover and chevron
+val FloatBottom = 8.dp        // under every state, so nothing jumps when it folds
+val FloatShadow = 16.dp
+
+/**
+ * How far a list reaches up from the bottom so nothing floating covers its last rows: the bubble (with the song in it,
+ * or a tucked song's pill above it), plus a gap. [plain] is what's left when nothing floats.
+ */
+@Composable
+fun floatingRoom(model: AppModel, plain: Dp): Dp {
+    if (!LocalTheme.current.floatingBar) return plain
+    val music = model.playback.musicActive || model.connect.elsewhere != null
+    return if (music) 176.dp else 112.dp
+}
 
 /**
  * What the glass panels show through them: the page under them, recorded as it draws (set by the screen that has

@@ -142,6 +142,10 @@ final class AppModel: ObservableObject {
     @Published var musicQuery = ""
     @Published var songList = "all"
     @Published var barCompact = false
+    /// Swiped down: the bar is a small chevron button, and the song a small cover pill.
+    @Published var barTucked = false
+    @Published var songTucked = false
+    func bringBack() { barTucked = false; songTucked = false }
     /// Goes up with ⌘F: the search field on screen takes the keyboard.
     @Published var searchTick = 0
     @Published var menu: MenuRequest?

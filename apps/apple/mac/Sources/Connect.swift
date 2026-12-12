@@ -152,7 +152,7 @@ struct RemoteMiniPlayer: View {
     let device: JSON
     /// False inside the bottom bubble, which holds the glass.
     var glass = true
-    var height: CGFloat = G.barHeight
+    var height: CGFloat = G.floatH
     @State private var hovering = false
 
     var body: some View {

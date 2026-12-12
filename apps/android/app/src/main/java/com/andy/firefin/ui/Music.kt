@@ -348,7 +348,7 @@ fun MusicTab(model: AppModel) {
     val home = model.musicHome
     val account = model.musicAccount
     val scope = rememberCoroutineScope()
-    val bottomRoom = (if (theme.floatingBar) 120.dp else 16.dp) + (if (model.playback.musicActive && theme.floatingBar) 72.dp else 0.dp)
+    val bottomRoom = floatingRoom(model, 16.dp)
     if (account == null) {
         Text("There's no music library on your servers.", color = theme.textDim.toColor(),
             modifier = Modifier.padding(20.dp))

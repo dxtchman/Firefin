@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material.icons.filled.MusicNote
@@ -168,7 +169,7 @@ fun HomeScreen(model: AppModel) {
                 }
                 }
             }
-            if (floatMini) Box(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 6.dp)) {
+            if (floatMini) Box(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = FloatBottom)) {
                 if (model.playback.miniTucked) Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                     TuckedHandle(model, atBottom = false)
                 } else MiniPlayer(model)
@@ -338,11 +339,12 @@ private fun HeaderButton(icon: ImageVector, label: String, onClick: () -> Unit) 
  * sideways. Cinema draws it edge to edge; Glass and Wave float it.
  */
 @Composable
-private fun BottomBar(tabs: List<TabUi>, selected: String, onTuck: () -> Unit, compact: Boolean = false,
+private fun BottomBar(tabs: List<TabUi>, selected: String, onTuck: () -> Unit, compact: Boolean = false, tucked: Boolean = false,
+                      model: AppModel? = null,
                       onSelect: (String) -> Unit, allTabs: List<TabUi> = tabs, onExpand: () -> Unit = {},
                       now: (@Composable (androidx.compose.foundation.interaction.MutableInteractionSource) -> Unit)? = null) {
     val theme = LocalTheme.current
-    if (theme.glass || theme.floatingBar) return GlassTabBar(tabs, allTabs, selected, compact, onTuck, onSelect, onExpand, now)
+    if (theme.glass || theme.floatingBar) return GlassTabBar(tabs, allTabs, selected, compact, tucked, onTuck, onSelect, onExpand, now, model)
     val shape = RoundedCornerShape(theme.barRadius.dp)
     val surface = theme.surface.toColor().copy(alpha = if (theme.glass) 0.82f else 1f)
     val outer = if (theme.floatingBar) Modifier.navigationBarsPadding().padding(horizontal = BarSideGap, vertical = 8.dp)
@@ -396,12 +398,11 @@ private fun BottomControls(model: AppModel, tabs: List<TabUi>, selected: String,
     val nowRow: (@Composable (androidx.compose.foundation.interaction.MutableInteractionSource) -> Unit)? =
         if (nowShown) { { press -> MiniRow(model, press, Modifier.fillMaxSize()) } } else null
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-        if ((theme.glass || theme.floatingBar) && !model.barTucked) {
-            // One bubble: the song on top, the tabs under it; scrolled down, a home button with the song beside it.
-            if (playback.miniTucked) TuckedHandle(model, atBottom = false)
-            BottomBar(tabs, selected, onTuck = { model.barTucked = true }, compact = model.barCompact, onSelect = onSelect,
-                allTabs = model.tabs, onExpand = { model.barCompact = false },
-                now = nowRow)
+        if (theme.glass || theme.floatingBar) {
+            // One bubble: the song on top, the tabs under it; folded, a home button with the song beside it. Tucked
+            // pieces come back from small pills the bubble draws itself.
+            BottomBar(tabs, selected, onTuck = { model.barTucked = true }, compact = model.barCompact, tucked = model.barTucked,
+                model = model, onSelect = onSelect, allTabs = model.tabs, onExpand = { model.barCompact = false }, now = nowRow)
         } else {
             if (nowShown) MiniPlayer(model)
             if (model.barTucked) TuckedHandle(model, atBottom = true)
@@ -419,13 +420,16 @@ private fun lerpF(a: Float, b: Float, t: Float) = a + (b - a) * t
 /**
  * The tab bar and the mini player as one bubble of glass, after Apple Music's: the song on top (when one plays), the
  * tabs under it; a brighter lens slides to the chosen tab with a spring. Scrolling down folds it with a spring: the
- * tabs slide together into one round home button on the left, showing the tab you're on, and the song becomes a
- * capsule beside it. Tap the home button (or scroll up) to open it again. Swipe it down (or tap the handle) to tuck it.
+ * tabs slide together into one round home button, and the song becomes a capsule beside it; the two sit side by side,
+ * centred, at the bubble's own bottom margin. Tap the home button (or scroll up) to open it again. Swipe the bubble
+ * down to tuck it into a chevron button. A tucked song is a small cover pill: beside the home button when folded,
+ * above the bubble when open, alone when both are tucked.
  */
 @Composable
-private fun GlassTabBar(tabs: List<TabUi>, allTabs: List<TabUi>, selected: String, collapsed: Boolean, onTuck: () -> Unit,
-                        onSelect: (String) -> Unit, onExpand: () -> Unit,
-                        now: (@Composable (androidx.compose.foundation.interaction.MutableInteractionSource) -> Unit)?) {
+private fun GlassTabBar(tabs: List<TabUi>, allTabs: List<TabUi>, selected: String, collapsed: Boolean, tucked: Boolean,
+                        onTuck: () -> Unit, onSelect: (String) -> Unit, onExpand: () -> Unit,
+                        now: (@Composable (androidx.compose.foundation.interaction.MutableInteractionSource) -> Unit)?,
+                        model: AppModel? = null) {
     val theme = LocalTheme.current
     val context = androidx.compose.ui.platform.LocalContext.current
     val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
@@ -433,17 +437,27 @@ private fun GlassTabBar(tabs: List<TabUi>, allTabs: List<TabUi>, selected: Strin
     var removing by remember { mutableStateOf<TabUi?>(null) }
     // Rearranging needs the whole bar.
     LaunchedEffect(editing) { if (editing) onExpand() }
+    val folded = collapsed || tucked
+    val songTucked = model?.playback?.let { it.miniTucked && !it.miniGone && it.song != null } == true
+    val bring = { model?.barTucked = false; model?.playback?.miniTucked = false; Unit }
+    val spring = androidx.compose.animation.core.spring<Float>(dampingRatio = 0.78f, stiffness = 380f)
     // 0 open, 1 folded: everything below follows this one spring.
-    val t by androidx.compose.animation.core.animateFloatAsState(if (collapsed) 1f else 0f,
-        androidx.compose.animation.core.spring(dampingRatio = 0.78f, stiffness = 380f), label = "fold")
-    // 1 while a song shows in the bubble.
+    val t by androidx.compose.animation.core.animateFloatAsState(if (folded) 1f else 0f, spring, label = "fold")
+    // 1 while a song shows in the bubble; 1 while the song is tucked; 1 while the bar is tucked.
     val p by androidx.compose.animation.core.animateFloatAsState(if (now != null) 1f else 0f,
         androidx.compose.animation.core.tween(250), label = "song")
+    val s by androidx.compose.animation.core.animateFloatAsState(if (songTucked) 1f else 0f,
+        androidx.compose.animation.core.tween(250), label = "songTucked")
+    val tk by androidx.compose.animation.core.animateFloatAsState(if (tucked) 1f else 0f,
+        androidx.compose.animation.core.tween(200), label = "barTucked")
+    val leadOn = !(tucked && songTucked)
+    val lead by androidx.compose.animation.core.animateFloatAsState(if (leadOn) 1f else 0f,
+        androidx.compose.animation.core.tween(200), label = "lead")
     val tc = t.coerceIn(0f, 1f)
-    val openH = 62f + 54f * p
-    val shownH = lerpF(openH, 54f, t).coerceAtLeast(0f)
+    val openH = 62f + SongRow * p
+    val bubbleH = lerpF(openH, FloatH, t).coerceAtLeast(0f)
     val shadowColor = Color.Black.copy(alpha = 0.5f)
-    Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = FloatBottom), horizontalAlignment = Alignment.CenterHorizontally) {
         // Editing: the tabs you removed, to add back, and Done.
         if (editing) {
             Row(Modifier.fillMaxWidth().padding(horizontal = BarSideGap, vertical = 6.dp),
@@ -461,28 +475,31 @@ private fun GlassTabBar(tabs: List<TabUi>, allTabs: List<TabUi>, selected: Strin
                         .padding(horizontal = 16.dp, vertical = 8.dp))
             }
         }
-        // The handle: tap it (or swipe the bar down) to tuck the bar away. It folds away with the bar.
-        Box(Modifier.height(lerpF(11f, 0f, t).coerceAtLeast(0f).dp).clipToBounds().graphicsLayer { alpha = 1f - tc },
-            contentAlignment = Alignment.TopCenter) {
-            Box(Modifier.requiredHeight(11.dp).clip(RoundedCornerShape(8.dp)).clickable(enabled = !collapsed, onClick = onTuck)
-                .padding(horizontal = 20.dp, vertical = 4.dp)) {
-                Box(Modifier.size(width = 26.dp, height = 3.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = 0.35f)))
-            }
-        }
-        BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = BarSideGap).height(shownH.dp)) {
+        // Room for the tucked song's pill above the open bubble.
+        val extra = (FloatH + FloatGap) * s * (1f - tc)
+        BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = BarSideGap).height((bubbleH + extra).coerceAtLeast(0f).dp)) {
             val w = maxWidth.value
             val density = androidx.compose.ui.platform.LocalDensity.current
+            // Folded: the home button (a chevron when the bar is tucked) and the song's capsule or pill sit in one
+            // centred group with one fixed gap.
+            val capW = minOf(w - FloatH - FloatGap - 24f, 300f)
+            val trailTarget = if (songTucked) PillW else if (now != null) capW else 0f
+            val groupW = (if (leadOn) FloatH else 0f) + (if (leadOn && trailTarget > 0f) FloatGap else 0f) + trailTarget
+            val leadX by androidx.compose.animation.core.animateFloatAsState((w - groupW) / 2f, spring, label = "leadX")
+            val trailX by androidx.compose.animation.core.animateFloatAsState(
+                (w - groupW) / 2f + (if (leadOn) FloatH + FloatGap else 0f), spring, label = "trailX")
             // The bubble's glass: the whole bar open, the home button folded.
-            val bubbleH = lerpF(openH, 54f, t).coerceAtLeast(0f)
             val bubble = RoundedCornerShape(minOf(bubbleH / 2f, 31f).dp)
-            Box(Modifier.align(Alignment.BottomStart).size(lerpF(w, 54f, t).coerceAtLeast(0f).dp, bubbleH.dp)
-                .shadow(18.dp, bubble, ambientColor = shadowColor, spotColor = shadowColor)
+            Box(Modifier.align(Alignment.BottomStart).offset(lerpF(0f, leadX, t).dp, 0.dp)
+                .size(lerpF(w, FloatH, t).coerceAtLeast(0f).dp, bubbleH.dp)
+                .graphicsLayer { alpha = lead; scaleX = lerpF(0.6f, 1f, lead); scaleY = lerpF(0.6f, 1f, lead) }
+                .shadow(FloatShadow, bubble, ambientColor = shadowColor, spotColor = shadowColor)
                 .panel(bubble, theme.surface.toColor()))
             // The tabs: drag along them to slide between tabs, hold to rearrange. Folded, they all sit on the home button.
             val rowW = w - 8f
             val itemWidth = (rowW / tabs.size.coerceAtLeast(1)).dp
             val itemPx = with(density) { itemWidth.toPx() }
-            val homeShift = with(density) { 23.dp.toPx() }
+            val homeShift = with(density) { (leadX + 24f).dp.toPx() }
             val lens = RoundedCornerShape(50)
             // Drag along the bar to slide between tabs: a glass lens follows the finger, and letting go picks the tab
             // under it. Otherwise the chosen tab simply shows brighter (no box behind it).
@@ -493,9 +510,10 @@ private fun GlassTabBar(tabs: List<TabUi>, allTabs: List<TabUi>, selected: Strin
             val latestPx by androidx.compose.runtime.rememberUpdatedState(itemPx)
             val latestSelect by androidx.compose.runtime.rememberUpdatedState(onSelect)
             Box(Modifier.align(Alignment.BottomStart).offset(4.dp, (-4).dp).width(rowW.dp).height(54.dp)
-                .then(if (collapsed) Modifier else Modifier.swipeVertical(onUp = {}, onDown = onTuck))
-                .pointerInput(editing, collapsed) {
-                    if (editing || collapsed) return@pointerInput  // while editing, dragging a tab moves it instead
+                .graphicsLayer { alpha = if (tc > 0.98f) 0f else 1f }
+                .then(if (folded) Modifier else Modifier.swipeVertical(onUp = {}, onDown = onTuck))
+                .pointerInput(editing, folded) {
+                    if (editing || folded) return@pointerInput  // while editing, dragging a tab moves it instead
                     detectHorizontalDragGestures(
                         onDragStart = { dragX = it.x },
                         onDragEnd = {
@@ -527,12 +545,11 @@ private fun GlassTabBar(tabs: List<TabUi>, allTabs: List<TabUi>, selected: Strin
                         val tint by androidx.compose.animation.animateColorAsState(
                             if (chosen) theme.text.toColor() else theme.text.toColor().copy(alpha = 0.62f), label = "tab tint")
                         var moved by remember(tab.id) { mutableStateOf(0f) }
-                        val isHome = tab.id == selected
                         Box(Modifier.width(itemWidth).fillMaxHeight()
                             .graphicsLayer {
                                 // Folding: every tab slides to the home button; the other tabs fade out as they meet.
                                 translationX = moved + (homeShift - itemPx * (i + 0.5f)) * tc
-                                alpha = if (isHome) 1f else 1f - tc
+                                alpha = 1f - tc
                                 rotationZ = if (editing) (if (i % 2 == 0) wobble else -wobble) else 0f
                             }
                             .then(if (editing) Modifier.pointerInput(tab.id, tabs.size) {
@@ -549,7 +566,7 @@ private fun GlassTabBar(tabs: List<TabUi>, allTabs: List<TabUi>, selected: Strin
                             @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
                             Column(
                                 Modifier.fillMaxSize().glassPress(press)
-                                    .combinedClickable(interactionSource = press, indication = null, enabled = !collapsed,
+                                    .combinedClickable(interactionSource = press, indication = null, enabled = !folded,
                                         onLongClick = {
                                             haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
                                             TabLayout.editing = true
@@ -576,23 +593,39 @@ private fun GlassTabBar(tabs: List<TabUi>, allTabs: List<TabUi>, selected: Strin
                 }
             }
             if (now != null) {
-                // A hairline between the song and the tabs while they share the bubble.
-                Box(Modifier.align(Alignment.BottomStart).offset(24.dp, (-58).dp).width((w - 48f).coerceAtLeast(0f).dp).height(1.dp)
-                    .graphicsLayer { alpha = (1f - tc) * p }.background(Color.White.copy(alpha = 0.10f)))
-                // The song: a row inside the bubble; folded, a capsule of its own beside the home button.
-                val capsule = RoundedCornerShape(27.dp)
+                // The song: a row inside the bubble (its thin progress line is the only rule); folded, a capsule of its
+                // own beside the home button.
+                val capsule = RoundedCornerShape(50)
                 val press = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
                 Box(Modifier.align(Alignment.BottomStart)
-                    .offset(lerpF(4f, 62f, t).dp, (-lerpF(58f, 0f, t)).dp)
-                    .size(lerpF(w - 8f, w - 62f, t).coerceAtLeast(0f).dp, 54.dp)) {
+                    .offset(lerpF(4f, trailX, t).dp, (-lerpF(58f, 0f, t)).dp)
+                    .size(lerpF(w - 8f, capW, t).coerceAtLeast(0f).dp, SongRow.dp)) {
                     Box(Modifier.fillMaxSize().graphicsLayer { alpha = tc }
-                        .shadow(16.dp, capsule, ambientColor = shadowColor, spotColor = shadowColor)
-                        .panel(capsule, theme.surfaceHigh.toColor()))
+                        .shadow(FloatShadow, capsule, ambientColor = shadowColor, spotColor = shadowColor)
+                        .panel(capsule, theme.surface.toColor()))
                     Box(Modifier.fillMaxSize().graphicsLayer { alpha = p }.glassPress(press).clip(capsule)) { now(press) }
                 }
             }
-            // Folded, the home button: tap it to open the bar.
-            if (collapsed) Box(Modifier.align(Alignment.BottomStart).size(54.dp).clip(CircleShape).clickable(onClick = onExpand))
+            // The tucked song: a pill above the open bubble, or beside the home button once folded.
+            if (model != null && s > 0.01f) {
+                Box(Modifier.align(Alignment.BottomStart)
+                    .offset(lerpF((w - PillW) / 2f, trailX, t).dp, (-lerpF(bubbleH + FloatGap, 0f, t)).dp)
+                    .size(PillW.dp, FloatH.dp)
+                    .graphicsLayer { alpha = s; scaleX = lerpF(0.8f, 1f, s); scaleY = lerpF(0.8f, 1f, s) }) {
+                    TuckedPill(model, Modifier.fillMaxSize())
+                }
+            }
+            // Folded: the home button (a chevron while the bar is tucked) on top of the bubble's glass. Tap it to open.
+            Box(Modifier.align(Alignment.BottomStart).offset(leadX.dp, 0.dp).size(FloatH.dp).clip(CircleShape)
+                .graphicsLayer { alpha = lead * tc }
+                .then(if (folded && leadOn) Modifier.clickable { if (tucked) bring() else onExpand() }
+                    .then(if (tucked) Modifier.swipeVertical(onUp = { bring() }, onDown = {}) else Modifier) else Modifier),
+                contentAlignment = Alignment.Center) {
+                Icon(Icons.Filled.Home, contentDescription = "Home", tint = theme.text.toColor(),
+                    modifier = Modifier.size(26.dp).graphicsLayer { alpha = 1f - tk; translationY = -0.5.dp.toPx() })
+                Icon(Icons.Filled.KeyboardArrowUp, contentDescription = "Show the tabs", tint = theme.text.toColor(),
+                    modifier = Modifier.size(30.dp).graphicsLayer { alpha = tk })
+            }
         }
     }
     removing?.let { t ->
@@ -653,39 +686,46 @@ object TabLayout {
 }
 
 /**
- * What's tucked away comes back from here: a small frosted pill at the bottom (with the song's cover when the mini
- * player is tucked). Tap it or swipe it up.
+ * A tucked song: a small glass pill with its cover and a chevron. Tap it (or swipe it up) to bring back what's tucked;
+ * swipe it sideways to stop the music.
  */
 @Composable
-private fun TuckedHandle(model: AppModel, atBottom: Boolean) {
+private fun TuckedPill(model: AppModel, modifier: Modifier = Modifier) {
     val theme = LocalTheme.current
     val song = model.playback.song
-    val miniTucked = model.playback.miniTucked && !model.playback.miniGone && song != null
-    if (!model.barTucked && !miniTucked) return
+    val shape = RoundedCornerShape(50)
     val bring = {
         model.barTucked = false
         model.playback.miniTucked = false
     }
-    val shape = RoundedCornerShape(50)
     Row(
-        (if (atBottom) Modifier.navigationBarsPadding().padding(bottom = 10.dp) else Modifier.padding(vertical = 4.dp))
-            .shadow(8.dp, shape)
-            .panel(shape, theme.surfaceHigh.toColor())
+        modifier.shadow(FloatShadow, shape, ambientColor = Color.Black.copy(alpha = 0.5f), spotColor = Color.Black.copy(alpha = 0.5f))
+            .panel(shape, theme.surface.toColor())
+            .clip(shape)
             .clickable(onClick = bring)
             .swipeVertical(onUp = bring, onDown = {})
-            // Sideways, with the song in it: the music stops and the song goes from the bubble.
-            .swipeSongs(onNext = { if (miniTucked) model.playback.dismissMini() },
-                onPrevious = { if (miniTucked) model.playback.dismissMini() })
-            .padding(start = if (miniTucked) 6.dp else 18.dp, end = 18.dp, top = 6.dp, bottom = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .swipeSongs(onNext = { model.playback.dismissMini() }, onPrevious = { model.playback.dismissMini() }),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center,
     ) {
-        if (miniTucked) {
-            Box(Modifier.size(32.dp).clip(CircleShape)) { MusicCover(song.primaryImage, size = null, round = true, modifier = Modifier.fillMaxSize()) }
-            Spacer(Modifier.width(10.dp))
+        if (song != null) {
+            Box(Modifier.size(40.dp).clip(CircleShape)) { MusicCover(song.primaryImage, size = null, round = true, modifier = Modifier.fillMaxSize()) }
+            Spacer(Modifier.width(8.dp))
         }
-        Icon(Icons.Filled.KeyboardArrowUp, contentDescription = if (model.barTucked) "Show the tabs" else "Show the player",
-            tint = theme.text.toColor(), modifier = Modifier.size(26.dp))
+        Icon(Icons.Filled.KeyboardArrowUp, contentDescription = "Show the player", tint = theme.text.toColor(), modifier = Modifier.size(26.dp))
     }
+}
+
+/**
+ * What's tucked away comes back from here, where the bubble isn't drawn (a page's mini player, Cinema's bar): a small
+ * pill at the bottom, with the song's cover when the mini player is tucked.
+ */
+@Composable
+private fun TuckedHandle(model: AppModel, atBottom: Boolean) {
+    val song = model.playback.song
+    val miniTucked = model.playback.miniTucked && !model.playback.miniGone && song != null
+    if (!model.barTucked && !miniTucked) return
+    TuckedPill(model, (if (atBottom) Modifier.navigationBarsPadding().padding(bottom = FloatBottom) else Modifier.padding(vertical = 4.dp))
+        .size(if (miniTucked) PillW.dp else 72.dp, FloatH.dp))
 }
 
 @Composable
@@ -716,7 +756,7 @@ private fun BarItem(tab: TabUi, selected: Boolean, width: Dp, onClick: () -> Uni
 private fun LibraryTab(model: AppModel, tab: String) {
     val theme = LocalTheme.current
     val libraries = model.librariesFor(tab)
-    val bottomRoom = if (theme.floatingBar) 120.dp else 16.dp
+    val bottomRoom = floatingRoom(model, 16.dp)
     LazyVerticalGrid(
         columns = GridCells.Adaptive(minSize = 160.dp),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = bottomRoom),
@@ -782,7 +822,7 @@ private fun LibraryCard(library: LibraryUi, tab: String) {
 private fun ProfileTab(model: AppModel) {
     val theme = LocalTheme.current
     val scope = rememberCoroutineScope()
-    val bottomRoom = if (theme.floatingBar) 120.dp else 24.dp
+    val bottomRoom = floatingRoom(model, 24.dp)
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState())
             .padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = bottomRoom),

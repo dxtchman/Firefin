@@ -22,7 +22,13 @@ Item {
                                                  : Math.min(mini.position + 500 * (mini.m.speed || 1), mini.m.durationMs || 0)
     }
 
-    FloatingGlass { id: glass; anchors.fill: parent; visible: mini.glassOpacity > 0.01; opacity: mini.glassOpacity; source: win.glassSource; tint: Theme.surfaceHigh; shadowAlpha: 0.45; shadowSize: 16 }
+    FloatingGlass { id: glass; anchors.fill: parent; visible: mini.glassOpacity > 0.01; opacity: mini.glassOpacity; source: win.glassSource; tint: Theme.surface; shadowSize: 16 }
+    // Drag the song down to tuck it into its pill.
+    DragHandler {
+        target: null
+        xAxis.enabled: false
+        onActiveChanged: if (!active && activeTranslation.y > 30) win.songTucked = true
+    }
     Press { id: press; target: mini; hoverScale: 1.0; onClicked: mini.remote ? win.openDevices() : win.open("nowplaying", {}) }
     Rectangle {
         anchors.fill: parent

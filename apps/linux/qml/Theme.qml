@@ -35,6 +35,10 @@ QtObject {
 
     // The floating mini player and tab bar: the same width and height (smaller while scrolled down).
     readonly property int barHeight: 62
+    // The floating pieces (home button, song capsule, tucked pill) share one height and one gap.
+    readonly property int floatH: 56
+    readonly property int floatGap: 8
+    readonly property int pillW: 92
     readonly property int barMaxWidth: 460
 
     // The backdrops: top and bottom of the wash, and the two glows (none for Midnight). Now playing is the song's cover.
@@ -53,6 +57,7 @@ QtObject {
 
     // Material icons (24 × 24 outlines), drawn by Icon.
     readonly property var icons: ({
+        "home": "M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z",
         "tv": "M21 3H3c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h5v2h8v-2h5c1.1 0 1.99-.9 1.99-2L23 5c0-1.1-.9-2-2-2zm0 14H3V5h18v12z",
         "music": "M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z",
         "person": "M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z",

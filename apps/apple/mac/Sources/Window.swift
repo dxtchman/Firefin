@@ -172,6 +172,12 @@ struct BottomFloat: View {
     @EnvironmentObject var model: AppModel
     @ObservedObject private var connect = ConnectModel.shared
     let top: PageKind?
+    /// Drag the song down to tuck it into its pill.
+    private var tuckSong: some Gesture {
+        DragGesture(minimumDistance: 14).onEnded { v in
+            if v.translation.height > 30 { model.songTucked = true }
+        }
+    }
 
     var body: some View {
         // Another device playing while this Mac isn't: the mini player shows that device's song.
@@ -184,8 +190,15 @@ struct BottomFloat: View {
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             } else if mini {
                 Group {
-                    if let elsewhere { RemoteMiniPlayer(device: elsewhere) } else { MiniPlayer() }
+                    if model.songTucked {
+                        TuckedPill(elsewhere: elsewhere)
+                    } else if let elsewhere {
+                        RemoteMiniPlayer(device: elsewhere).simultaneousGesture(tuckSong)
+                    } else {
+                        MiniPlayer().simultaneousGesture(tuckSong)
+                    }
                 }
+                .frame(maxWidth: .infinity)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
@@ -194,6 +207,7 @@ struct BottomFloat: View {
         .padding(.bottom, 14)
         .animation(.spring(response: 0.42, dampingFraction: 0.86), value: mini)
         .animation(.spring(response: 0.42, dampingFraction: 0.86), value: tabs)
+        .animation(.spring(response: 0.42, dampingFraction: 0.86), value: model.songTucked)
     }
 }
 
@@ -209,23 +223,37 @@ struct BottomBubble: View {
     @Namespace private var lens
 
     var body: some View {
-        let folded = model.barCompact
+        let tucked = model.barTucked
+        let folded = model.barCompact || tucked
+        let songOn = mini && !model.songTucked
+        let pillOn = mini && model.songTucked
+        let leadOn = !(tucked && pillOn)
+        let fh = G.floatH
+        let gap = G.floatGap
         let tabs = Tab.allCases
-        let height: CGFloat = folded ? 54 : G.barHeight + (mini ? 54 : 0)
+        let openH = G.barHeight + (songOn ? fh : 0)
+        let bubbleH = folded ? fh : openH
+        // Room above the open bubble for the tucked song's pill.
+        let total = bubbleH + ((pillOn && !folded) ? fh + gap : 0)
         GeometryReader { g in
             let w = g.size.width
             let tabW = (w - 8) / CGFloat(tabs.count)
+            // Folded: the home button (a chevron when the bar is tucked) and the song's capsule or pill, in one
+            // centred group with one gap.
+            let capW = max(0, min(w - fh - gap - 24, 300))
+            let trailW = pillOn ? G.pillW : (songOn ? capW : 0)
+            let groupW = (leadOn ? fh : 0) + ((leadOn && trailW > 0) ? gap : 0) + trailW
+            let leadX = (w - groupW) / 2
+            let trailX = leadX + (leadOn ? fh + gap : 0)
             ZStack(alignment: .bottomLeading) {
                 // The bubble's glass: the whole bar open, the home button folded.
                 Color.clear
-                    .frame(width: folded ? 54 : w, height: height)
-                    .floatingGlass(RoundedRectangle(cornerRadius: min(height / 2, 31), style: .continuous))
-                // A hairline between the song and the tabs while they share the bubble.
-                Rectangle().fill(Color.white.opacity(0.10))
-                    .frame(width: max(0, w - 48), height: 1)
-                    .padding(.leading, 24).padding(.bottom, 58)
-                    .opacity(mini && !folded ? 1 : 0)
-                // The tabs; folded, they all sit on the home button and only the chosen one shows.
+                    .frame(width: folded ? fh : w, height: bubbleH)
+                    .floatingGlass(RoundedRectangle(cornerRadius: min(bubbleH / 2, 31), style: .continuous))
+                    .padding(.leading, folded ? leadX : 0)
+                    .opacity(leadOn ? 1 : 0)
+                    .scaleEffect(leadOn ? 1 : 0.6, anchor: .bottom)
+                // The tabs; folded, they all slide onto the home button and fade out.
                 ForEach(Array(tabs.enumerated()), id: \.element) { i, t in
                     TabBarItem(tab: t, chosen: t == model.tab, compact: folded, hovered: !folded && hover == t, lens: lens) {
                         model.choose(t)
@@ -235,41 +263,88 @@ struct BottomBubble: View {
                             if on { hover = t } else if hover == t { hover = nil }
                         }
                     }
+                    .simultaneousGesture(DragGesture(minimumDistance: 14).onEnded { v in
+                        if !folded && v.translation.height > 30 { model.barTucked = true }
+                    })
                     .frame(width: tabW, height: 54)
                     .padding(.leading, 4 + tabW * CGFloat(i)).padding(.bottom, 4)
-                    .offset(x: folded ? 23 - tabW * (CGFloat(i) + 0.5) : 0)
-                    .opacity(folded && t != model.tab ? 0 : 1)
+                    .offset(x: folded ? leadX + 24 - tabW * (CGFloat(i) + 0.5) : 0)
+                    .opacity(folded ? 0 : 1)
                     .allowsHitTesting(!folded)
                 }
-                // The song: a row inside the bubble; folded, a capsule of its own beside the home button.
-                if mini {
+                // The song: a row inside the bubble (its thin progress line is the only rule); folded, a capsule of
+                // its own beside the home button.
+                if songOn {
                     Group {
                         if let elsewhere {
-                            RemoteMiniPlayer(device: elsewhere, glass: false, height: 54)
+                            RemoteMiniPlayer(device: elsewhere, glass: false, height: fh)
                         } else {
-                            MiniPlayer(glass: false, height: 54)
+                            MiniPlayer(glass: false, height: fh)
                         }
                     }
-                    .frame(width: max(0, folded ? w - 62 : w - 8), height: 54)
+                    .frame(width: folded ? capW : max(0, w - 8), height: fh)
                     .background { Color.clear.floatingGlass(Capsule()).opacity(folded ? 1 : 0) }
-                    .padding(.leading, folded ? 62 : 4).padding(.bottom, folded ? 0 : 58)
+                    .simultaneousGesture(DragGesture(minimumDistance: 14).onEnded { v in
+                        if v.translation.height > 30 { model.songTucked = true }
+                    })
+                    .padding(.leading, folded ? trailX : 4).padding(.bottom, folded ? 0 : 58)
                     .transition(.opacity)
                 }
-                // Folded, the home button: click it to open the bar.
-                if folded {
-                    Button { model.barCompact = false } label: {
-                        Color.clear.frame(width: 54, height: 54).contentShape(Circle())
+                // The tucked song: a pill above the open bubble, or beside the home button once folded.
+                if pillOn {
+                    TuckedPill(elsewhere: elsewhere)
+                        .padding(.leading, folded ? trailX : (w - G.pillW) / 2)
+                        .padding(.bottom, folded ? 0 : bubbleH + gap)
+                        .transition(.scale(scale: 0.8).combined(with: .opacity))
+                }
+                // Folded, the home button (a chevron while the bar is tucked): click it to open the bar.
+                if folded && leadOn {
+                    Button {
+                        if tucked { model.bringBack() } else { model.barCompact = false }
+                    } label: {
+                        Image(systemName: tucked ? "chevron.up" : "house.fill")
+                            .font(.system(size: tucked ? 20 : 22, weight: .semibold))
+                            .foregroundStyle(G.text)
+                            .offset(y: tucked ? 0 : -0.5)
+                            .frame(width: fh, height: fh)
+                            .contentShape(Circle())
                     }
                     .buttonStyle(PressStyle())
-                    .help("Show the tabs")
+                    .padding(.leading, leadX)
+                    .help(tucked ? "Show the tabs" : "Home: show the tabs")
                     .accessibilityLabel("Show the tabs")
+                    .transition(.opacity)
                 }
             }
-            .frame(width: w, height: height, alignment: .bottomLeading)
+            .frame(width: w, height: total, alignment: .bottomLeading)
         }
-        .frame(height: height)
+        .frame(height: total)
         .animation(.spring(response: 0.5, dampingFraction: 0.78), value: folded)
+        .animation(.spring(response: 0.5, dampingFraction: 0.78), value: tucked)
         .animation(.spring(response: 0.42, dampingFraction: 0.86), value: mini)
+        .animation(.spring(response: 0.42, dampingFraction: 0.86), value: model.songTucked)
+    }
+}
+
+/// A tucked song: a small glass pill with its cover and a chevron; click it to bring back what's tucked.
+struct TuckedPill: View {
+    @EnvironmentObject var model: AppModel
+    let elsewhere: JSON?
+
+    var body: some View {
+        let song = elsewhere?.o("item") ?? model.song ?? [:]
+        Button { model.bringBack() } label: {
+            HStack(spacing: 8) {
+                MusicCover(url: song.image, size: 40, round: true)
+                Image(systemName: "chevron.up").font(.system(size: 15, weight: .bold)).foregroundStyle(G.text)
+            }
+            .frame(width: G.pillW, height: G.floatH)
+            .floatingGlass(Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(PressStyle())
+        .help("Show the player")
+        .accessibilityLabel("Show the player")
     }
 }
 
@@ -326,7 +401,7 @@ struct MiniPlayer: View {
     @EnvironmentObject var model: AppModel
     /// False inside the bottom bubble, which holds the glass.
     var glass = true
-    var height: CGFloat = G.barHeight
+    var height: CGFloat = G.floatH
     @State private var hovering = false
 
     var body: some View {

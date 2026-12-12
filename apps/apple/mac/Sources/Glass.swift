@@ -18,6 +18,10 @@ enum G {
     /// The floating mini player and tab bar: the same width and height.
     static let barHeight: CGFloat = 62
     static let barMaxWidth: CGFloat = 460
+    /// The floating pieces (home button, song capsule and row, tucked pill) share one height and one gap.
+    static let floatH: CGFloat = 56
+    static let floatGap: CGFloat = 8
+    static let pillW: CGFloat = 92
     /// Room a page leaves at its bottom for the tab bar, and more while the mini player shows.
     static let bottomRoom: CGFloat = 120
     static let miniRoom: CGFloat = 72
