@@ -40,6 +40,7 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material3.Button
@@ -186,7 +187,7 @@ fun PlayerScreen(model: AppModel, page: PlayerPage) {
                     },
                     onDoubleTap = { at ->
                         // Double-tap the left or right of the screen to jump back or ahead.
-                        playback.seekVideoBy(if (at.x < size.width / 2) -10_000 else 10_000)
+                        if (!state.optBoolean("live")) playback.seekVideoBy(if (at.x < size.width / 2) -10_000 else 10_000)
                         touched()
                     },
                 )
@@ -358,6 +359,9 @@ private fun Controls(
     val item = state.optJSONObject("item")?.let { Item(it) } ?: page.item
     val duration = state.optLong("durationMs").coerceAtLeast(1)
     val playing = state.optBoolean("playing")
+    // A channel: LIVE and what's on, change channel, no timeline.
+    val live = state.optBoolean("live")
+    val program = state.optJSONObject("program")
     Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f))) {
         // Top: back and what's playing.
         Row(
@@ -368,7 +372,15 @@ private fun Controls(
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White)
             }
             Column(Modifier.weight(1f).padding(start = 4.dp)) {
-                if (item.isEpisode && item.seriesName.isNotBlank()) {
+                if (live) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        LiveBadge()
+                        Text(item.name, color = Color.White, style = MaterialTheme.typography.titleMedium, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 8.dp))
+                    }
+                    if (program != null) Text(program.optString("name"), color = Color.White.copy(alpha = 0.8f),
+                        style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                } else if (item.isEpisode && item.seriesName.isNotBlank()) {
                     Text(item.seriesName, color = Color.White, style = MaterialTheme.typography.titleMedium,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(listOf(item.episodeLabel, item.name).filter { it.isNotBlank() }.joinToString("  ·  "),
@@ -387,15 +399,28 @@ private fun Controls(
             horizontalArrangement = Arrangement.spacedBy(36.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            RoundButton(Icons.Filled.Replay10, "Back 10 seconds", 52.dp) { playback.seekVideoBy(-10_000); onTouch() }
+            if (live) {
+                RoundButton(Icons.Filled.SkipPrevious, "Channel down", 52.dp) {
+                    playback.videoCommand("video.channel", JSONObject().put("offset", -1)); onTouch()
+                }
+            } else {
+                RoundButton(Icons.Filled.Replay10, "Back 10 seconds", 52.dp) { playback.seekVideoBy(-10_000); onTouch() }
+            }
             RoundButton(if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (playing) "Pause" else "Play",
                 72.dp) { playback.toggleVideo(); onTouch() }
-            RoundButton(Icons.Filled.Forward10, "Ahead 10 seconds", 52.dp) { playback.seekVideoBy(10_000); onTouch() }
+            if (live) {
+                RoundButton(Icons.Filled.SkipNext, "Channel up", 52.dp) {
+                    playback.videoCommand("video.channel", JSONObject().put("offset", 1)); onTouch()
+                }
+            } else {
+                RoundButton(Icons.Filled.Forward10, "Ahead 10 seconds", 52.dp) { playback.seekVideoBy(10_000); onTouch() }
+            }
         }
 
         // Bottom: the timeline and the track buttons.
         Column(Modifier.fillMaxWidth().align(Alignment.BottomStart).safeDrawingPadding().padding(horizontal = 16.dp, vertical = 8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            if (live) LiveBar(state)
+            else Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(formatClock(position), color = Color.White, style = MaterialTheme.typography.labelMedium)
                 ThemedSlider(
                     value = position.coerceIn(0, duration).toFloat(),
@@ -409,7 +434,7 @@ private fun Controls(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 ControlChip(Icons.Filled.Audiotrack, "Audio") { onPanel(Panel.Audio) }
                 ControlChip(Icons.Filled.Subtitles, "Subtitles") { onPanel(Panel.Subtitles) }
-                ControlChip(Icons.Filled.Speed, speedLabel(state.optDouble("speed", 1.0))) { onPanel(Panel.Speed) }
+                if (!live) ControlChip(Icons.Filled.Speed, speedLabel(state.optDouble("speed", 1.0))) { onPanel(Panel.Speed) }
                 val fit = state.optString("fit", "fit")
                 ControlChip(Icons.Filled.AspectRatio, fitLabel(fit)) {
                     val nextFit = when (fit) { "fit" -> "fill"; "fill" -> "stretch"; else -> "fit" }

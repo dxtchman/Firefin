@@ -24,6 +24,7 @@ struct PlaybackRequest {
     int64_t startMs = 0;
     int64_t maxBitrate = 0;        // bits per second; 0 = no limit (direct play whenever the file allows)
     bool video = true;             // false for music
+    bool live = false;             // a live TV channel: no start position, no segments
 };
 
 // A segment the player can offer to skip (Jellyfin 10.10+ media segments).
@@ -47,6 +48,8 @@ struct PlaybackInfo {
     int subtitleIndex = -1;        // -1 none
     MediaSource source;            // its tracks
     std::vector<MediaSegment> segments;
+    bool live = false;             // a live TV channel: it has no end and no seeking
+    std::string liveStreamId;      // the tuner stream the server opened; closed when playback stops
 };
 
 struct PlaybackReport {
@@ -68,6 +71,8 @@ struct PlaybackReport {
     std::string entryId;
     bool shuffle = false;
     std::string repeat;            // "off", "all", "one"; "" when not told
+    bool live = false;             // live TV: the position means nothing and it can't seek
+    std::string liveStreamId;      // closed on the server with the Stop
 };
 
 // Another app signed in as this user (a PC, a TV, a browser tab), as the server's list of sessions has it.

@@ -7,7 +7,7 @@ Item {
     id: tab
     property string section: "home"
     readonly property string query: search.text.trim()
-    readonly property var sections: [{ id: "home", title: "Home" }].concat(win.mediaLibraries.map(function(l) {
+    readonly property var sections: [{ id: "home", title: "Home" }].concat(win.liveAccounts.length ? [{ id: "livetv", title: "Live TV" }] : []).concat(win.mediaLibraries.map(function(l) {
         return { id: l.accountId + "/" + l.id, title: l.name, library: l }
     }))
     property string debounced: ""
@@ -15,7 +15,7 @@ Item {
     Timer { id: queryTimer; interval: 350; onTriggered: tab.debounced = tab.query }
     // The start option's section, else the one you were on last time (when that library is still there).
     Component.onCompleted: {
-        if (win.dev.section && win.dev.tab === "media") section = win.dev.section === "library" && sections.length > 1 ? sections[1].id : win.dev.section
+        if (win.dev.section && win.dev.tab === "media") section = win.dev.section === "library" && win.mediaLibraries.length ? win.mediaLibraries[0].accountId + "/" + win.mediaLibraries[0].id : win.dev.section
         else if (sections.some(function(s) { return s.id === win.place.mediaSection })) section = win.place.mediaSection
         win.mediaSection = section
     }
@@ -54,6 +54,10 @@ Item {
         Section {
             chosen: tab.section === "home" && tab.debounced !== ""
             sourceComponent: MediaSearch { query: tab.debounced }
+        }
+        Section {
+            chosen: tab.section === "livetv"
+            sourceComponent: LiveTv { accountId: win.liveAccounts.length ? win.liveAccounts[0] : ""; active: parent ? parent.chosen : false }
         }
         Repeater {
             model: win.mediaLibraries

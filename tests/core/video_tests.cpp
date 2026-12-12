@@ -386,6 +386,40 @@ TEST_CASE("a converted stream is asked for again to seek or change audio") {
     CHECK(f.state()["audioIndex"] == 2);
 }
 
+TEST_CASE("a live channel plays with no end, no seeking and no resume, and changes channel") {
+    VideoFixture f;
+    Json st = f.open("clip-ch1", {{"startMs", 5000}});  // a channel is watched where it is
+    CHECK(st["live"] == true);
+    CHECK(st["item"]["type"] == "channel");
+    CHECK(st["item"]["name"] == "Animation Domination");
+    CHECK(st["method"] == "Transcode");
+    CHECK(st["durationMs"] == 0);
+    CHECK(f.sent("/Items/clip-ch1/PlaybackInfo", {"\"StartTimeTicks\":0", "\"AutoOpenLiveStream\":true"}) == 1);
+    // What's on is asked for and shown.
+    REQUIRE(f.until([](const Json& s) { return s["program"].is_object() && s["playing"] == true; }));
+    CHECK(f.state()["program"]["name"].get<std::string>().rfind("Show ", 0) == 0);
+    CHECK(f.sent("/MediaSegments") == 0);  // no intros on a channel
+
+    // Seeking does nothing.
+    f.ok("video.seek", {{"positionMs", 2000}});
+    CHECK(f.sent("/Items/clip-ch1/PlaybackInfo") == 1);
+
+    // Channel up and down wrap round the list (1, 2, 10).
+    CHECK(f.ok("video.channel", {{"offset", 1}})["itemId"] == "clip-ch2");
+    CHECK(f.ok("video.channel", {{"offset", -1}})["itemId"] == "clip-ch1");
+    CHECK(f.ok("video.channel", {{"offset", -1}})["itemId"] == "clip-ch10");
+
+    // The server hears it can't seek, and the stream is let go when playback stops.
+    CHECK(waitFor([&] { return f.sent("/Sessions/Playing", {"\"CanSeek\":false", "\"LiveStreamId\":\"ls-clip-ch1\""}) >= 1; }, 2000));
+    f.ok("video.stop");
+    CHECK(waitFor([&] {
+        std::lock_guard<std::mutex> lock(f.server.mutex);
+        return f.server.liveClosed.size() == 4;
+    }, 3000));
+    std::lock_guard<std::mutex> lock(f.server.mutex);
+    CHECK(f.server.liveClosed.back() == "ls-clip-ch10");
+}
+
 #else
 
 TEST_CASE("builds without libmpv say they can't play video") {

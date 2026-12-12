@@ -11,6 +11,7 @@
 #include <string>
 
 #include "firefin/json.hpp"
+#include "firefin/livetv.hpp"
 #include "firefin/playback.hpp"
 #include "firefin/stream.hpp"
 
@@ -46,6 +47,8 @@ struct VideoHost {
     std::function<void(const std::string& accountId, const PlaybackReport& report)> report;
     // The episode after this one, if there is one.
     std::function<std::optional<MediaItem>(const std::string& accountId, const MediaItem& episode)> nextEpisode;
+    // Live TV: the programme on a channel now.
+    std::function<std::optional<LiveProgram>(const std::string& accountId, const std::string& channelId)> liveNow;
     std::function<std::unique_ptr<ByteStream>(const std::string& url, const Headers& headers)> openStream;
     std::function<void(const std::string& type, const Json& data)> emit;
 };

@@ -25,6 +25,7 @@ enum class ItemType {
     MusicVideo,
     Video,
     Folder,
+    Channel,      // a live TV channel
     Unknown,
 };
 

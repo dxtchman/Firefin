@@ -24,6 +24,7 @@ add_executable(firefin-mac MACOSX_BUNDLE
     Sources/Settings.swift
     Sources/ServerSetup.swift
     Sources/Video.swift
+    Sources/LiveTv.swift
     Sources/Connect.swift
     Sources/Updates.swift
     Sources/DjDeck.swift

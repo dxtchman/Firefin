@@ -50,6 +50,14 @@ VideoPlayer& Core::videoPlayer() {
             }
             return std::nullopt;
         };
+        // Live TV: the programme on a channel now.
+        host.liveNow = [this](const std::string& accountId, const std::string& channelId) -> std::optional<LiveProgram> {
+            Open o = open(accountId);
+            const int64_t now = liveNowMs();
+            for (auto& p : o.connector->liveGuide(o.session, now, now + 3600 * 1000, {channelId}, 4))
+                if (p.startMs <= now && now < p.endMs) return p;
+            return std::nullopt;
+        };
         host.openStream = [this](const std::string& url, const Headers& headers) { return openStream(url, headers); };
         host.emit = [this](const std::string& type, const Json& data) { emit(type, data); };
         VideoOptions options;

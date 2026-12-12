@@ -660,6 +660,7 @@ void Core::registerCommands() {
     registerMediaCommands();
     registerMusicCommands();
     registerVideoCommands();
+    registerLiveTvCommands();
     registerConnectCommands();
     registerUpdateCommands();
     registerDeckCommands();

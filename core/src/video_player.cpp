@@ -245,6 +245,8 @@ struct VideoPlayer::Impl {
         int64_t entryId = 0;  // mpv's playlist entry for it
         std::optional<MediaItem> next;
         bool nextKnown = false;
+        std::optional<LiveProgram> program;  // live TV: what's on the channel now
+        int64_t programCheckAt = 0;          // when to ask again (ms since 1970)
         bool started = false;  // the server was told it started
         bool stopped = false;  // ... and that it stopped
         std::string error;
@@ -488,6 +490,8 @@ struct VideoPlayer::Impl {
         r.paused = paused;
         r.audioIndex = s->audio;
         r.subtitleIndex = s->subtitle;
+        r.live = s->info.live;
+        r.liveStreamId = s->info.liveStreamId;
         const std::string accountId = s->accountId;
         queue([this, accountId, r] {
             try {
@@ -499,7 +503,8 @@ struct VideoPlayer::Impl {
     }
 
     void stopSessionLocked() {
-        if (s && s->started && !s->stopped) {
+        // A channel is let go on the server even if it never got as far as starting.
+        if (s && (s->started || s->info.live) && !s->stopped) {
             reportLocked(PlaybackReport::Event::Stop, positionLocked());
             s->stopped = true;
         }
@@ -515,6 +520,7 @@ struct VideoPlayer::Impl {
 
     int64_t durationLocked() const {
         if (!s) return 0;
+        if (s->info.live) return 0;  // a channel has no end
         if (s->info.runtimeMs > 0) return s->info.runtimeMs;
         if (s->item.runtimeMs > 0) return s->item.runtimeMs;
         return s->info.streamStartMs + static_cast<int64_t>(std::llround(duration * 1000));
@@ -575,6 +581,8 @@ struct VideoPlayer::Impl {
                {"accountId", s->accountId},
                {"itemId", s->item.id},
                {"item", lightItem(s->item)},
+               {"live", s->info.live},
+               {"program", s->program ? toJson(*s->program) : Json(nullptr)},
                {"method", playMethodId(s->info.method)},
                {"loading", !loaded && !failed},
                {"playing", loaded && !paused && !eof && !failed},
@@ -729,6 +737,26 @@ struct VideoPlayer::Impl {
         if (host.emit) host.emit("video.error", event);
     }
 
+    // Live TV: asks what's on the channel when nothing is known or the programme has ended.
+    void refreshProgramLocked() {
+        const int64_t now = liveNowMs();
+        if (now < s->programCheckAt) return;
+        if (s->program && now < s->program->endMs) return;
+        s->programCheckAt = now + 20000;
+        const uint64_t myGen = s->gen;
+        const std::string acc = s->accountId, channel = s->item.id;
+        queue([this, myGen, acc, channel] {
+            std::optional<LiveProgram> p;
+            try {
+                p = host.liveNow(acc, channel);
+            } catch (const std::exception& e) {
+                log::warn(kTag, std::string("Couldn't read the guide: ") + e.what());
+            }
+            std::lock_guard<std::mutex> g(m);
+            if (s && s->gen == myGen && p) s->program = std::move(p);
+        });
+    }
+
     // Four times a second: progress reports, the end, intros, and an event when the state changed.
     void tick() {
         Json emitState;
@@ -758,6 +786,7 @@ struct VideoPlayer::Impl {
                     lastProgress = now;
                     reportLocked(PlaybackReport::Event::Progress, pos);
                 }
+                if (s->info.live && host.liveNow) refreshProgramLocked();
                 if (const MediaSegment* seg = segmentLocked(pos);
                     seg && skippable(seg->type) && settings.skipIntro == "auto" && !s->autoSkipped.count(seg->startMs)) {
                     s->autoSkipped.insert(seg->startMs);
@@ -864,6 +893,7 @@ struct VideoPlayer::Impl {
                 n.nextKnown = carry->nextKnown;
                 n.autoSkipped = carry->autoSkipped;
             }
+            if (n.info.live && carry) n.program = carry->program;
             lookUpNext = !n.nextKnown && n.item.type == ItemType::Episode && host.nextEpisode;
             if (lookUpNext) episode = n.item;
             transcode = n.info.method == PlayMethod::Transcode;
@@ -922,12 +952,13 @@ struct VideoPlayer::Impl {
         req.mediaSourceId = o.mediaSourceId;
         req.audioIndex = o.audioIndex;
         req.subtitleIndex = o.subtitleIndex;
-        req.startMs = std::max<int64_t>(0, o.startMs);
+        req.live = item.type == ItemType::Channel;
+        req.startMs = req.live ? 0 : std::max<int64_t>(0, o.startMs);  // a channel is always watched where it is
         req.maxBitrate = st.maxBitrate;
         req.video = true;
         PlaybackInfo info = host.playbackInfo(o.accountId, req);
         const TrackChoice c = chooseTracks(info.source, st, o.audioIndex, o.subtitleIndex);
-        if (info.method == PlayMethod::Transcode && (c.audio != req.audioIndex || c.subtitle != req.subtitleIndex)) {
+        if (info.method == PlayMethod::Transcode && !req.live && (c.audio != req.audioIndex || c.subtitle != req.subtitleIndex)) {
             // The server converts with the tracks it's told: ask again with the ones chosen.
             req.mediaSourceId = info.mediaSourceId;
             req.audioIndex = c.audio;
@@ -955,11 +986,17 @@ struct VideoPlayer::Impl {
         req.startMs = std::max<int64_t>(0, startMs);
         req.maxBitrate = st.maxBitrate;
         req.video = true;
+        req.live = old.info.live;
+        if (req.live) req.startMs = 0;
         PlaybackInfo info = host.playbackInfo(old.accountId, req);
         start(old.accountId, old.item, std::move(info), TrackChoice{audio, subtitle}, req.startMs, &old);
     }
 
     void seekTo(int64_t positionMs) {
+        {
+            std::lock_guard<std::mutex> g(m);
+            if (s && s->info.live) return;  // there's nothing behind or ahead of a channel
+        }
         bool transcode = false;
         int audio = -1, subtitle = -1;
         int64_t target = 0;

@@ -11,7 +11,7 @@
 namespace firefin {
 namespace {
 
-constexpr std::array<std::pair<ItemType, const char*>, 13> kTypes{{
+constexpr std::array<std::pair<ItemType, const char*>, 14> kTypes{{
     {ItemType::Movie, "movie"},
     {ItemType::Series, "series"},
     {ItemType::Season, "season"},
@@ -25,6 +25,7 @@ constexpr std::array<std::pair<ItemType, const char*>, 13> kTypes{{
     {ItemType::MusicVideo, "music_video"},
     {ItemType::Video, "video"},
     {ItemType::Folder, "folder"},
+    {ItemType::Channel, "channel"},
 }};
 
 constexpr std::array<std::pair<SortBy, const char*>, 13> kSorts{{
@@ -303,6 +304,11 @@ HttpResponse Connector::companion(const Session&, const std::string&, const Head
     HttpResponse r;
     r.status = 404;
     return r;
+}
+bool Connector::liveTvAvailable(const Session&) { return false; }
+std::vector<LiveChannel> Connector::liveChannels(const Session&) { throw unsupported("Live TV"); }
+std::vector<LiveProgram> Connector::liveGuide(const Session&, int64_t, int64_t, const std::vector<std::string>&, int) {
+    throw unsupported("Live TV");
 }
 PlaybackInfo Connector::playbackInfo(const Session&, const PlaybackRequest&) { throw unsupported("play this"); }
 std::optional<PlaybackInfo> Connector::directAudio(const Session&, const std::string&) { return std::nullopt; }

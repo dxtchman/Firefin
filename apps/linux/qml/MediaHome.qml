@@ -76,6 +76,7 @@ Flickable {
                 readonly property bool hero: modelData.style === "hero"
                 Spotlight { visible: parent.hero; items: parent.hero ? modelData.items : [] }
                 QuickMovie { visible: parent.hero }
+                LiveNowRow { visible: index === 0 && win.liveAccounts.length > 0 && win.liveChannels.length > 0 }
                 ItemRow {
                     visible: !parent.hero && modelData.items && modelData.items.length > 0
                     title: modelData.title || ""

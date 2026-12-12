@@ -35,13 +35,19 @@ ApplicationWindow {
     property bool barCompact: !!dev.compact   // scrolled down: the bar is folded into its home button
     property string problem: ""
 
-    readonly property var mediaLibraries: libraries.filter(function(l) { return l.tab === "movies_tv" })
+    // The Live TV library is its own section (Live TV), not a grid to browse.
+    readonly property var mediaLibraries: libraries.filter(function(l) { return l.tab === "movies_tv" && l.collectionType !== "livetv" })
+    // Live TV: the accounts whose server has it set up, the channels with what's on, and the time they were read against.
+    property var liveAccounts: []
+    property var liveChannels: []
+    property real nowMs: Date.now()
+    property var video: ({})              // the video player's state, as the core last said
     readonly property bool hasMusic: libraries.some(function(l) { return l.tab === "music" })
     readonly property string musicAccount: { for (var i = 0; i < libraries.length; i++) if (libraries[i].tab === "music") return libraries[i].accountId; return "" }
     readonly property string mediaAccount: { for (var i = 0; i < libraries.length; i++) if (libraries[i].tab === "movies_tv") return libraries[i].accountId; return accounts.length ? accounts[0].id : "" }
     readonly property var tabs: {
         var t = []
-        if (mediaLibraries.length) t.push({ id: "media", title: "Media", icon: "tv" })
+        if (mediaLibraries.length || liveAccounts.length) t.push({ id: "media", title: "Media", icon: "tv" })
         if (hasMusic) t.push({ id: "music", title: "Music", icon: "music" })
         t.push({ id: "profile", title: "Profile", icon: "person" })
         return t
@@ -140,7 +146,58 @@ ApplicationWindow {
         core.call("libraries.list", { refresh: !!refresh }, function(ok, l) {
             if (ok) libraries = l.libraries || []
             Qt.callLater(function() { librariesLoaded = true })
+            loadLive()
         })
+    }
+    // Which servers have Live TV; the channels follow.
+    function loadLive() {
+        if (dev.liveSample) { liveAccounts = ["sample"]; refreshLive(); return }
+        core.call("livetv.info", {}, function(ok, r) {
+            if (!ok) return
+            liveAccounts = (r.accounts || []).filter(function(a) { return a.enabled }).map(function(a) { return a.accountId })
+            refreshLive()
+        })
+    }
+    function refreshLive() {
+        nowMs = Date.now()
+        if (!liveAccounts.length) return
+        if (dev.liveSample) { liveChannels = liveSampleGuide().channels.map(function(c) { return liveSampleNowNext(c) }); return }
+        core.call("livetv.channels", { accountId: liveAccounts[0] }, function(ok, r) { if (ok) { liveChannels = r.channels || []; nowMs = r.nowMs || Date.now() } })
+    }
+    function playLive(channelId, accountId) { playVideo({ id: channelId, accountId: accountId || liveAccounts[0] }, true) }
+    // {"liveSample": true}: made-up channels and a made-up guide for working on the look (nothing is asked of the server).
+    function liveSampleNowNext(c) {
+        var now = null, next = null
+        for (var i = 0; i < c.programs.length; i++) {
+            var p = c.programs[i]
+            if (!now && p.startMs <= nowMs && nowMs < p.endMs) now = p
+            else if (now && !next) next = p
+        }
+        return { id: c.id, name: c.name, number: c.number, logo: "", now: now, next: next }
+    }
+    function liveSampleGuide() {
+        var names = ["Animation Domination", "Sitcom Central", "Prestige", "Primetime", "Hero Hour", "Far Away", "Scooby-Doo 24/7", "Toon Town", "Action Movies", "Movie Night"]
+        var shows = [["Family Guy", "American Dad!", "The Simpsons", "Bob's Burgers", "South Park"], ["The Office", "Parks and Recreation", "Friends", "Seinfeld", "Community"],
+                     ["American Horror Story", "Succession", "Severance", "The Last of Us"], ["Suits", "The Rookie", "NCIS", "Law & Order"], ["Daredevil", "Jessica Jones", "The Punisher"],
+                     ["Return of the Jedi", "Andor", "The Mandalorian"], ["The Scooby-Doo Show", "Scooby-Doo and Scrappy-Doo"], ["Avatar: The Last Airbender", "Over the Garden Wall", "Adventure Time"],
+                     ["Terminator 2: Judgment Day", "Die Hard", "Heat"], ["Rear Window", "Diabolic", "Alien"]]
+        var lengths = [30, 30, 60, 30, 90, 30, 60]
+        var start = Math.floor((nowMs - 30 * 60000) / 1800000) * 1800000
+        var end = start + 6 * 3600000
+        var channels = []
+        for (var c = 0; c < names.length; c++) {
+            var t = start - ((c * 13) % 40) * 60000, k = c, programs = []
+            while (t < end) {
+                var len = lengths[k % lengths.length] * (c >= 8 ? 3 : 1) * 60000
+                var title = shows[c][k % shows[c].length]
+                programs.push({ id: "p" + c + "-" + k, channelId: "ch" + c, name: title, startMs: t, endMs: t + len, episodeTitle: k % 2 ? "" : "Episode " + (k + 1),
+                                overview: "A made-up programme for working on the look: " + title + " on " + names[c] + "." })
+                t += len
+                k++
+            }
+            channels.push({ id: "ch" + c, name: names[c], number: String(c + 1), logo: "", programs: programs })
+        }
+        return { startMs: start, endMs: end, channels: channels }
     }
     function refresh() {
         core.call("accounts.list", {}, function(ok, r) {
@@ -559,6 +616,13 @@ ApplicationWindow {
 
 
     Timer { id: problemTimer; interval: 5000; onTriggered: problem = "" }
+    // What's on moves along: the channels are read again while Media shows, and the progress lines follow the clock.
+    Timer {
+        interval: 30000
+        running: liveAccounts.length > 0
+        repeat: true
+        onTriggered: { if (currentTab === "media") refreshLive(); else nowMs = Date.now() }
+    }
     Connections {
         target: core
         function onEvent(type, data) {
@@ -566,7 +630,7 @@ ApplicationWindow {
             else if (type === "music.sync" && musicSync) musicSync = { done: data.done || 0, total: data.total || 0 }
             else if (type === "music.error" && data && data.message) say(data.message)
             else if (type === "video.error" && data && data.message) say(data.message)
-            else if (type === "video.state" && data && data.ended) videoWin.hide()
+            else if (type === "video.state" && data) { video = data; if (data.ended) videoWin.hide() }
             // The DJ's line in your PC's voice: the core plays it, the music turned down while it talks.
             else if (type === "music.dj.say" && data && data.wav) core.call("music.dj.play", { wav: data.wav, duck: true })
             else if (type === "connect.devices" && data && !dev.remote) showDevices(data.devices)
@@ -796,6 +860,48 @@ ApplicationWindow {
                 if (e.key === Qt.Key_F) videoWin.visibility = videoWin.visibility === Window.FullScreen ? Window.Windowed : Window.FullScreen
                 else if (e.key === Qt.Key_Right) core.call("video.seek", { offsetMs: 10000 }, function() {})
                 else if (e.key === Qt.Key_Left) core.call("video.seek", { offsetMs: -10000 }, function() {})
+                else if (e.key === Qt.Key_Up || e.key === Qt.Key_PageUp) core.call("video.channel", { offset: 1 }, function() {})
+                else if (e.key === Qt.Key_Down || e.key === Qt.Key_PageDown) core.call("video.channel", { offset: -1 }, function() {})
+            }
+            // A channel: LIVE, its number and name, and what's on; Up and Down change channel.
+            Rectangle {
+                visible: !!win.video.live
+                x: 20
+                y: 20
+                width: Math.min(parent.width - 40, liveInfo.implicitWidth + 28)
+                height: liveInfo.implicitHeight + 20
+                radius: 16
+                color: Qt.rgba(0, 0, 0, 0.55)
+                border.width: 1
+                border.color: Qt.rgba(1, 1, 1, 0.18)
+                Row {
+                    id: liveInfo
+                    x: 14
+                    y: 10
+                    spacing: 10
+                    Rectangle {
+                        width: liveTag.implicitWidth + 14
+                        height: liveTag.implicitHeight + 4
+                        radius: height / 2
+                        color: "#E5383B"
+                        anchors.verticalCenter: parent.verticalCenter
+                        Text { id: liveTag; anchors.centerIn: parent; text: "LIVE"; color: "white"; font.pixelSize: Theme.labelMedium; font.weight: Font.Bold }
+                    }
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: win.video.item ? (win.video.item.name || "") : ""
+                        color: "white"
+                        font.pixelSize: Theme.titleSmall
+                        font.weight: Font.DemiBold
+                    }
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        visible: !!win.video.program
+                        text: win.video.program ? win.video.program.name + (win.video.program.episodeTitle ? "  ·  " + win.video.program.episodeTitle : "") : ""
+                        color: Qt.rgba(1, 1, 1, 0.8)
+                        font.pixelSize: Theme.bodyMedium
+                    }
+                }
             }
         }
     }

@@ -82,8 +82,11 @@ class MediaHome {
 fun MoviesTvTab(model: AppModel) {
     val theme = LocalTheme.current
     val home = model.mediaHome
-    val libraries = model.librariesFor("movies_tv")
-    val sections = listOf("home" to "Home") + libraries.map { (it.accountId + "/" + it.id) to it.name }
+    // The Live TV library is its own section, not a library to browse.
+    val libraries = model.librariesFor("movies_tv").filter { it.collectionType != "livetv" }
+    val sections = listOf("home" to "Home") +
+        (if (model.liveAccounts.isNotEmpty()) listOf("livetv" to "Live TV") else emptyList()) +
+        libraries.map { (it.accountId + "/" + it.id) to it.name }
     val scope = rememberCoroutineScope()
     val bottomRoom = (if (theme.floatingBar) 120.dp else 16.dp) + (if (model.playback.musicActive && theme.floatingBar) 72.dp else 0.dp)
     val pager = androidx.compose.foundation.pager.rememberPagerState(
@@ -115,6 +118,8 @@ fun MoviesTvTab(model: AppModel) {
             val id = sections[i].first
             if (id == "home") {
                 if (query.isEmpty()) MediaHomeRows(model) else SearchResults(model, home.search, bottomRoom)
+            } else if (id == "livetv") {
+                LiveTvSection(model, bottomRoom)
             } else {
                 val library = libraries.first { it.accountId + "/" + it.id == id }
                 val page = home.libraries.getOrPut(id) { LibraryPage(library.accountId, library.id, library.name) }
@@ -177,13 +182,14 @@ private fun MediaHomeRows(model: AppModel) {
             }
         }
         if (model.homeLoaded && model.homeRows.none { it.style == "hero" }) item(key = "quick") { QuickMovieCard(model) }
-        items(model.homeRows, key = { it.id }) { row ->
+        itemsIndexed(model.homeRows, key = { _, row -> row.id }) { i, row ->
             if (row.style == "hero") {
                 Spotlight(model, row.items)
                 QuickMovieCard(model)
             } else {
                 ItemRow(row.title, row.items, wide = row.wide) { model.openItem(it) }
             }
+            if (i == 0) LiveNowRow(model)
         }
         if (model.homeLoaded && model.homeRows.isEmpty() && libraries.isEmpty()) {
             item(key = "empty") {

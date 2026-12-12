@@ -9,7 +9,8 @@ struct MediaTab: View {
 
     var body: some View {
         let libraries = model.librariesFor("movies_tv")
-        let chips = [ChipItem(id: "home", title: "Home")] + libraries.map { ChipItem(id: "\($0.s("accountId"))/\($0.id)", title: $0.s("name")) }
+        let live = model.liveAccounts.isEmpty ? [] : [ChipItem(id: "livetv", title: "Live TV")]
+        let chips = [ChipItem(id: "home", title: "Home")] + live + libraries.map { ChipItem(id: "\($0.s("accountId"))/\($0.id)", title: $0.s("name")) }
         let current = chips.contains { $0.id == model.mediaSection } ? model.mediaSection : "home"
         VStack(spacing: 0) {
             GlassSearchField(text: $model.mediaQuery, placeholder: "Search films, shows and people")
@@ -19,6 +20,8 @@ struct MediaTab: View {
             SectionStack(ids: chips.map { $0.id }, current: current) { id in
                 if id == "home" {
                     MediaHome()
+                } else if id == "livetv" {
+                    LiveTvPage()
                 } else if let library = libraries.first(where: { "\($0.s("accountId"))/\($0.id)" == id }) {
                     LibraryContent(accountId: library.s("accountId"), parentId: library.id, query: model.mediaQuery)
                 }
@@ -85,13 +88,14 @@ struct MediaHomeRows: View {
                 if model.homeLoaded && !model.homeRows.contains(where: { $0.s("style") == "hero" }) {
                     QuickMovieCard()
                 }
-                ForEach(Array(model.homeRows.enumerated()), id: \.offset) { _, row in
+                ForEach(Array(model.homeRows.enumerated()), id: \.offset) { i, row in
                     if row.s("style") == "hero" {
                         Spotlight(items: row.a("items"))
                         QuickMovieCard()
                     } else {
                         ItemRow(title: row.s("title"), items: row.a("items"), wide: row.s("style") == "wide") { model.openItem($0) }
                     }
+                    if i == 0 { LiveNowRow() }
                 }
                 if model.homeLoaded && model.homeRows.isEmpty && model.librariesFor("movies_tv").isEmpty {
                     Note("Nothing here yet.")

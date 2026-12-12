@@ -89,6 +89,7 @@ private:
     void registerMediaCommands();
     void registerMusicCommands();
     void registerVideoCommands();
+    void registerLiveTvCommands();
     void registerConnectCommands();
     void registerUpdateCommands();
     void registerDeckCommands();
