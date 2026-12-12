@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 
 /// Films and shows play in their own window, drawn by the core's player (libmpv) into its view.
 @MainActor
@@ -22,6 +23,11 @@ final class VideoWindow: NSObject, NSWindowDelegate {
             v.layer?.backgroundColor = NSColor.black.cgColor
             v.autoresizingMask = [.width, .height]
             w.contentView = v
+            // A channel's LIVE bar, over the picture (clicks go through it to the video).
+            let bar = PassThroughHost(rootView: LiveVideoOverlay().environmentObject(AppModel.shared))
+            bar.frame = NSRect(x: 0, y: v.bounds.height - 96, width: v.bounds.width, height: 56)
+            bar.autoresizingMask = [.width, .minYMargin]
+            v.addSubview(bar)
             w.delegate = self
             w.center()
             window = w
@@ -53,4 +59,9 @@ final class VideoWindow: NSObject, NSWindowDelegate {
             if let view = self.view, self.window?.isVisible == true { Core.shared.setVideoView(view) }
         }
     }
+}
+
+/// A SwiftUI view over the video that lets every click through.
+private final class PassThroughHost<Content: View>: NSHostingView<Content> {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }

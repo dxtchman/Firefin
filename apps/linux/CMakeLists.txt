@@ -22,7 +22,7 @@ set(_ff_qml Main Theme AddServerPage AlbumPage AlbumRow ArtistPage BackBar Backd
     ProfileTab QueuePage QuickMovie SearchField Section SectionTitle ServerSetup SettingChoice SettingSlider
     SettingSwitch SettingsCard SideButton SleepDialog SongListPage SongRow SongsPage SpeedDialog Spinner Spotlight
     StatsPage TabSettings TastePage Tip Waveform SmoothArt SpinningDisc VizRing PlayRing AutomixRows AutomixDialog
-    UpdatesCard UpdateBanner DjDeck)
+    UpdatesCard UpdateBanner DjDeck LiveTv LiveNowRow)
 set(_ff_qml_files)
 foreach(_name IN LISTS _ff_qml)
     set_source_files_properties(qml/${_name}.qml PROPERTIES QT_RESOURCE_ALIAS ${_name}.qml)

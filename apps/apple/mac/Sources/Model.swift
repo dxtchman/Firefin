@@ -162,6 +162,11 @@ final class AppModel: ObservableObject {
     @Published var homeStale = false
     /// Goes up after a film or episode closes: pages showing positions and watched marks load again.
     @Published var watchVersion = 0
+    // Live TV: the accounts whose server has it set up, the channels with what's on, and the video player's state.
+    @Published var liveAccounts: [String] = []
+    @Published var liveChannels: [JSON] = []
+    @Published var videoState: JSON = [:]
+    private var liveLoop = false
 
     // Music.
     @Published var music: JSON = [:] {
@@ -203,6 +208,7 @@ final class AppModel: ObservableObject {
             case "music.error", "video.error":
                 if !d.s("message").isEmpty { self.say(d.s("message")) }
             case "video.state":
+                self.videoState = d
                 if d.b("ended") { VideoWindow.shared.close() }
             case "music.dj.say": self.voice.say(d)
             case "connect.devices": ConnectModel.shared.show(d)
@@ -229,7 +235,8 @@ final class AppModel: ObservableObject {
     }
 
     func librariesFor(_ tab: String) -> [JSON] {
-        libraries.filter { $0.s("tab") == tab }
+        // The Live TV library is its own section (Live TV), not a library to browse.
+        libraries.filter { $0.s("tab") == tab && $0.s("collectionType") != "livetv" }
     }
 
     func serverName(_ accountId: String) -> String {
@@ -291,6 +298,34 @@ final class AppModel: ObservableObject {
         } catch {
             libraryProblems = [error.localizedDescription]
         }
+        await loadLive()
+    }
+
+    /// Which servers have Live TV; the channels follow, and are read again every half minute while Media shows.
+    func loadLive() async {
+        guard let r = try? await Core.shared.obj("livetv.info") else { return }
+        liveAccounts = r.a("accounts").filter { $0.b("enabled") }.map { $0.s("accountId") }
+        await refreshLive()
+        if !liveLoop {
+            liveLoop = true
+            Task {
+                while !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: 30_000_000_000)
+                    if tab == .media { await refreshLive() }
+                }
+            }
+        }
+    }
+
+    func refreshLive() async {
+        guard let account = liveAccounts.first,
+              let r = try? await Core.shared.obj("livetv.channels", ["accountId": account]) else { return }
+        liveChannels = r.a("channels")
+    }
+
+    /// Watches a channel: it opens like a film, from where it is now.
+    func playChannel(_ channel: JSON) {
+        playVideo(["id": channel.id, "accountId": liveAccounts.first ?? ""], fromStart: true)
     }
 
     /// Last time's rows from this Mac, so Media isn't empty while the servers are asked.
@@ -763,6 +798,8 @@ final class AppModel: ObservableObject {
             case 49: command("video.toggle")
             case 123: command("video.seek", ["offsetMs": -10_000])
             case 124: command("video.seek", ["offsetMs": 10_000])
+            case 126: command("video.channel", ["offset": 1])   // up: a channel ahead
+            case 125: command("video.channel", ["offset": -1])  // down
             default: return false
             }
             return true

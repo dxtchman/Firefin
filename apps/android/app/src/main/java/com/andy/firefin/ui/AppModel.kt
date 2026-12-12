@@ -3,6 +3,7 @@ package com.andy.firefin.ui
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -23,7 +24,7 @@ data class AccountUi(val id: String, val userName: String, val serverName: Strin
 data class TabUi(val id: String, val title: String, val libraryCount: Int)
 
 data class LibraryUi(val accountId: String, val id: String, val name: String, val serverName: String,
-                     val tab: String, val imageUrl: String)
+                     val tab: String, val imageUrl: String, val collectionType: String = "")
 
 data class FoundServer(val json: JSONObject) {
     val name: String get() = json.optString("name")
@@ -456,7 +457,7 @@ class AppModel(val core: FirefinCore) {
             libraries = (0 until list.length()).map { i ->
                 val l = list.getJSONObject(i)
                 LibraryUi(l.optString("accountId"), l.optString("id"), l.optString("name"), l.optString("serverName"),
-                    l.optString("tab"), l.optString("imageUrl"))
+                    l.optString("tab"), l.optString("imageUrl"), l.optString("collectionType"))
             }
             val errors = result.optJSONArray("errors") ?: JSONArray()
             libraryProblems = (0 until errors.length()).map { i ->
@@ -469,8 +470,35 @@ class AppModel(val core: FirefinCore) {
                 val o = t.getJSONObject(i)
                 TabUi(o.optString("id"), o.optString("title"), o.optInt("libraryCount"))
             }
+            loadLive()
         } finally {
             librariesLoading = false
+        }
+    }
+
+    /** Live TV: the accounts whose server has it set up, the channels with what's on, and the time they were read. */
+    var liveAccounts by mutableStateOf<List<String>>(emptyList())
+    var liveChannels by mutableStateOf<List<JSONObject>>(emptyList())
+    var liveNowMs by mutableLongStateOf(System.currentTimeMillis())
+
+    suspend fun loadLive() {
+        val info = try {
+            core.obj("livetv.info")
+        } catch (e: CoreException) {
+            return
+        }
+        liveAccounts = objects(info.optJSONArray("accounts")).filter { it.optBoolean("enabled") }.map { it.optString("accountId") }
+        refreshLive()
+    }
+
+    suspend fun refreshLive() {
+        val account = liveAccounts.firstOrNull() ?: return
+        try {
+            val r = core.obj("livetv.channels", JSONObject().put("accountId", account))
+            liveChannels = objects(r.optJSONArray("channels"))
+            liveNowMs = r.optLong("nowMs", System.currentTimeMillis())
+        } catch (e: CoreException) {
+            // The list stays as it was.
         }
     }
 }
